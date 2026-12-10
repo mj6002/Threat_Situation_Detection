@@ -14,3 +14,13 @@ alerts:
   threshold: 0.6
   min_consecutive: 3
   cooldown_seconds: 30
+
+crowd:
+  max_width: 320               # resize frames so width <= max_width (px), preserving aspect ratio
+  min_mag: 0.5                 # minimum per-step flow magnitude (px) to count a pixel as moving
+  pyr_scale: 0.5               # Farneback image scale (< 1) to build pyramids for each level
+  levels: 3                    # Farneback number of pyramid layers
+  winsize: 15                  # Farneback averaging window size (px)
+  iterations: 3                # Farneback iterations per pyramid level
+  poly_n: 5                    # Farneback pixel neighborhood size for polynomial expansion
+  poly_sigma: 1.2              # Farneback Gaussian std dev for polynomial expansion smoothing

@@ -8,6 +8,13 @@ Nothing is committed. Download locally under `data/raw/` and record the actual p
 | Crowd / stampede | ShanghaiTech, UCF-QNRF, Violent Flows | Density and crowd-motion data |
 | Harassment-risk | Our own consented staged clips | No public dataset labels harassment |
 
+## Crowd datasets
+
+| Dataset | Notes | Source URL | Host status | Licence / terms | Download size | Date downloaded | Local path | Split used |
+|---|---|---|---|---|---|---|---|---|
+| UMN | Unusual crowd activity (11 staged clips across 3 scenes; people suddenly start running) | TODO | TODO | TODO | TODO | TODO | `data/raw/umn/` | TODO |
+| Violent Flows | Crowd violence clips (low resolution) | TODO | TODO | TODO | TODO | TODO | `data/raw/violent_flows/` | TODO |
+
 ## Licence checklist (do this before using each dataset)
 
 - [ ] Access conditions and licence read; academic use allowed
