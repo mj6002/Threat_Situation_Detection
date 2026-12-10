@@ -19,7 +19,7 @@ from threat_detection.detectors.crowd import (
 
 REQUIRED_CROWD_KEYS = {
     "max_width",
-    "min_mag",
+    "min_speed_px_s",
     "pyr_scale",
     "levels",
     "winsize",
@@ -33,7 +33,7 @@ def test_crowd_config_loads_with_required_keys():
     cfg = load_crowd_config()
     assert REQUIRED_CROWD_KEYS.issubset(cfg.keys())
     assert cfg["max_width"] > 0
-    assert cfg["min_mag"] >= 0
+    assert cfg["min_speed_px_s"] >= 0
 
 
 def test_to_gray_small_respects_max_width_and_aspect_ratio():
@@ -56,7 +56,7 @@ def test_identical_frames_give_zero_speed_and_fraction():
 
     flow = dense_flow(tex, tex, cfg)
     assert flow.shape == (120, 160, 2)
-    speed, frac = flow_magnitude_stats(flow, min_mag=float(cfg["min_mag"]), dt=0.5)
+    speed, frac = flow_magnitude_stats(flow, min_speed_px_s=float(cfg["min_speed_px_s"]), dt=0.5)
     assert speed == pytest.approx(0.0, abs=1e-6)
     assert frac == pytest.approx(0.0, abs=1e-6)
 
@@ -77,7 +77,7 @@ def test_shifted_textured_frame_recovers_horizontal_shift():
     mean_dx = float(np.mean(interior[..., 0]))
     assert abs(mean_dx - shift_x) < 1.0
 
-    speed, frac = flow_magnitude_stats(flow, min_mag=float(cfg["min_mag"]), dt=0.5)
+    speed, frac = flow_magnitude_stats(flow, min_speed_px_s=float(cfg["min_speed_px_s"]), dt=0.5)
     assert speed > 0.0
     assert frac > 0.5
 
@@ -86,26 +86,30 @@ def test_all_black_frames_return_zeros_without_nan():
     cfg = load_crowd_config()
     black = np.zeros((120, 160), dtype=np.uint8)
     flow = dense_flow(black, black, cfg)
-    speed, frac = flow_magnitude_stats(flow, min_mag=float(cfg["min_mag"]), dt=0.04)
+    speed, frac = flow_magnitude_stats(flow, min_speed_px_s=float(cfg["min_speed_px_s"]), dt=0.04)
     assert speed == 0.0
     assert frac == 0.0
     assert math.isfinite(speed) and math.isfinite(frac)
 
     # Also check invalid/zero dt does not yield NaN or ZeroDivisionError
-    speed_bad_dt, frac_bad_dt = flow_magnitude_stats(np.ones((10, 10, 2), dtype=np.float32) * 5.0, 0.5, dt=0.0)
+    speed_bad_dt, frac_bad_dt = flow_magnitude_stats(np.ones((10, 10, 2), dtype=np.float32) * 5.0, 5.0, dt=0.0)
     assert speed_bad_dt == 0.0
     assert frac_bad_dt == 0.0
 
 
 def test_dt_normalises_speed_across_sampling_intervals():
-    flow = np.zeros((10, 10, 2), dtype=np.float32)
-    flow[..., 0] = 3.0  # 3 px displacement
-    s1, f1 = flow_magnitude_stats(flow, min_mag=0.5, dt=1.0)
-    s2, f2 = flow_magnitude_stats(flow, min_mag=0.5, dt=0.5)
-    assert s1 == pytest.approx(3.0)
-    assert s2 == pytest.approx(6.0)
-    assert f1 == pytest.approx(1.0)
-    assert f2 == pytest.approx(1.0)
+    # Same 10 px/s velocity sampled at dt=0.1s (1 px shift) vs dt=0.5s (5 px shift)
+    flow_dense = np.zeros((10, 10, 2), dtype=np.float32)
+    flow_dense[..., 0] = 1.0
+    flow_sparse = np.zeros((10, 10, 2), dtype=np.float32)
+    flow_sparse[..., 0] = 5.0
+
+    s_dense, f_dense = flow_magnitude_stats(flow_dense, min_speed_px_s=5.0, dt=0.1)
+    s_sparse, f_sparse = flow_magnitude_stats(flow_sparse, min_speed_px_s=5.0, dt=0.5)
+    assert s_dense == pytest.approx(10.0)
+    assert s_sparse == pytest.approx(10.0)
+    assert f_dense == pytest.approx(1.0)
+    assert f_sparse == pytest.approx(1.0)
 
 
 def test_plot_flow_speed_cli_creates_plot(tmp_path: Path):
@@ -152,4 +156,3 @@ def test_plot_flow_speed_cli_creates_plot(tmp_path: Path):
     assert out_png.exists() and out_png.stat().st_size > 0
     assert "frames_used=" in proc.stdout
     assert "max_speed=" in proc.stdout
-

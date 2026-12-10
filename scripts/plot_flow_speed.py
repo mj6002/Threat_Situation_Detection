@@ -42,7 +42,7 @@ def compute_video_flow_series(
 
     frame_step = 1 if step_seconds <= 0.0 else max(1, round(fps * step_seconds))
     max_width = int(crowd_cfg["max_width"])
-    min_mag = float(crowd_cfg["min_mag"])
+    min_speed = float(crowd_cfg["min_speed_px_s"])
 
     times: list[float] = []
     speeds: list[float] = []
@@ -65,7 +65,7 @@ def compute_video_flow_series(
                 if prev_gray is not None and prev_time is not None:
                     dt = curr_time - prev_time
                     flow = dense_flow(prev_gray, curr_gray, crowd_cfg)
-                    speed, moving_frac = flow_magnitude_stats(flow, min_mag=min_mag, dt=dt)
+                    speed, moving_frac = flow_magnitude_stats(flow, min_speed_px_s=min_speed, dt=dt)
                     times.append(curr_time)
                     speeds.append(speed)
                     moving_fractions.append(moving_frac)

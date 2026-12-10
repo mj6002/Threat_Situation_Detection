@@ -1,7 +1,8 @@
-"""Optical-flow helper functions for the crowd and stampede detector."""
+"""Crowd density + optical-flow stampede-condition detector."""
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,8 @@ from typing import Any
 import cv2
 import numpy as np
 import yaml
+
+from threat_detection.types import Detector, DetectorOutput, Segment
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "configs" / "default.yaml"
 
@@ -27,15 +30,17 @@ def load_crowd_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str
 
 def to_gray_small(frame_bgr: np.ndarray, max_width: int) -> np.ndarray:
     """Convert a BGR (or grayscale) frame to grayscale and resize to ``width <= max_width``."""
-    if frame_bgr is None or frame_bgr.size == 0:
+    if frame_bgr is None or not isinstance(frame_bgr, np.ndarray) or frame_bgr.size == 0:
         return np.empty((0, 0), dtype=np.uint8)
 
     if frame_bgr.ndim == 2:
         gray = frame_bgr
     elif frame_bgr.ndim == 3 and frame_bgr.shape[2] == 1:
         gray = frame_bgr[:, :, 0]
+    elif frame_bgr.ndim == 3 and frame_bgr.shape[2] >= 3:
+        gray = cv2.cvtColor(frame_bgr[:, :, :3], cv2.COLOR_BGR2GRAY)
     else:
-        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        return np.empty((0, 0), dtype=np.uint8)
 
     height, width = gray.shape[:2]
     if max_width > 0 and width > max_width:
@@ -79,28 +84,300 @@ def dense_flow(
 
 def flow_magnitude_stats(
     flow: np.ndarray,
-    min_mag: float,
+    min_speed_px_s: float,
     dt: float = 1.0,
 ) -> tuple[float, float]:
-    """Return ``(mean_speed_px_per_sec, moving_fraction)`` for pixels with ``magnitude >= min_mag``.
+    """Return ``(mean_speed_px_per_sec, moving_fraction)`` for pixels with ``speed >= min_speed_px_s``.
 
-    Flow magnitudes are computed in pixels and divided by ``dt`` (seconds between frames) so speeds
-    can be compared across dense and sparse sampling rates. Returns ``(0.0, 0.0)`` when no pixels
-    exceed ``min_mag`` or inputs are empty/non-positive ``dt``.
+    Raw flow magnitudes (px) are divided by ``dt`` (seconds between frames) first, and then
+    thresholded against ``min_speed_px_s``. Applying the threshold after ``dt`` normalisation makes
+    moving-pixel selection consistent across dense and sparse sampling rates. Returns ``(0.0, 0.0)``
+    when no pixel reaches ``min_speed_px_s`` or inputs are empty/non-positive ``dt``.
     """
     if flow.size == 0 or flow.ndim != 3 or flow.shape[2] != 2:
         return 0.0, 0.0
     if not math.isfinite(dt) or dt <= 0.0:
         return 0.0, 0.0
 
-    mag = np.hypot(flow[..., 0], flow[..., 1])
-    moving = np.isfinite(mag) & (mag >= min_mag)
+    speed_map = np.hypot(flow[..., 0], flow[..., 1]) / dt
+    moving = np.isfinite(speed_map) & (speed_map >= min_speed_px_s)
     moving_count = int(np.count_nonzero(moving))
-    if moving_count == 0 or mag.size == 0:
+    if moving_count == 0 or speed_map.size == 0:
         return 0.0, 0.0
 
-    mean_speed = float(np.mean(mag[moving]) / dt)
-    moving_fraction = float(moving_count / mag.size)
+    mean_speed = float(np.mean(speed_map[moving]))
+    moving_fraction = float(moving_count / speed_map.size)
     if not (math.isfinite(mean_speed) and math.isfinite(moving_fraction)):
         return 0.0, 0.0
     return mean_speed, moving_fraction
+
+
+def flow_divergence(
+    flow: np.ndarray,
+    moving_mask: np.ndarray,
+    dt: float,
+    blur_ksize: int = 5,
+    scale: float = 4.0,
+) -> float:
+    """Compute scaled positive optical-flow divergence ``max(0, mean(du/dx + dv/dy)) * scale``."""
+    if flow.size == 0 or flow.ndim != 3 or flow.shape[2] != 2:
+        return 0.0
+    if not math.isfinite(dt) or dt <= 0.0:
+        return 0.0
+    if flow.shape[0] < 2 or flow.shape[1] < 2:
+        return 0.0
+    if not np.any(moving_mask):
+        return 0.0
+
+    u = (flow[..., 0] / dt).astype(np.float32, copy=False)
+    v = (flow[..., 1] / dt).astype(np.float32, copy=False)
+
+    k = max(1, int(blur_ksize))
+    if k % 2 == 0:
+        k += 1
+    if k > 1:
+        u = cv2.GaussianBlur(u, (k, k), 0)
+        v = cv2.GaussianBlur(v, (k, k), 0)
+
+    du_dx = np.gradient(u, axis=1)
+    dv_dy = np.gradient(v, axis=0)
+    div = du_dx + dv_dy
+
+    valid = moving_mask & np.isfinite(div)
+    if not np.any(valid):
+        return 0.0
+
+    mean_div = float(np.mean(div[valid]))
+    if not math.isfinite(mean_div):
+        return 0.0
+    return float(min(1.0, max(0.0, mean_div) * float(scale)))
+
+
+def flow_direction_entropy(
+    flow: np.ndarray,
+    speed_map: np.ndarray,
+    moving_mask: np.ndarray,
+    bins: int = 12,
+) -> float:
+    """Compute magnitude-weighted Shannon entropy of flow angles, normalised to ``[0, 1]``."""
+    if flow.size == 0 or bins <= 1 or not np.any(moving_mask):
+        return 0.0
+
+    valid = moving_mask & np.isfinite(speed_map) & np.isfinite(flow[..., 0]) & np.isfinite(flow[..., 1])
+    if not np.any(valid):
+        return 0.0
+
+    angles = np.mod(np.arctan2(flow[..., 1][valid], flow[..., 0][valid]), 2.0 * np.pi)
+    weights = speed_map[valid]
+    hist, _ = np.histogram(angles, bins=int(bins), range=(0.0, 2.0 * np.pi), weights=weights)
+    total = float(np.sum(hist))
+    if not math.isfinite(total) or total <= 0.0:
+        return 0.0
+
+    probs = hist / total
+    nonzero = probs[probs > 0.0]
+    entropy = -float(np.sum(nonzero * np.log(nonzero))) / math.log(int(bins))
+    if not math.isfinite(entropy):
+        return 0.0
+    return float(max(0.0, min(1.0, entropy)))
+
+
+def _sigmoid(x: float) -> float:
+    """Numerically stable logistic sigmoid mapped to ``[0.0, 1.0]``."""
+    if not math.isfinite(x):
+        return 0.0
+    if x >= 0.0:
+        z = math.exp(-min(x, 60.0))
+        return 1.0 / (1.0 + z)
+    z = math.exp(max(x, -60.0))
+    return z / (1.0 + z)
+
+
+def _clip01(value: float) -> float:
+    """Clamp a finite float into ``[0.0, 1.0]``, returning ``0.0`` on NaN/inf."""
+    if not math.isfinite(value):
+        return 0.0
+    return float(max(0.0, min(1.0, value)))
+
+
+class CrowdDetector(Detector):
+    """Optical-flow crowd and stampede-condition detector with a per-video rolling baseline."""
+
+    name = "crowd"
+
+    def __init__(self, config: Mapping[str, Any] | None = None) -> None:
+        base = load_crowd_config()
+        if config is not None:
+            section = config["crowd"] if "crowd" in config and isinstance(config["crowd"], Mapping) else config
+            base.update(dict(section))
+        self.config: dict[str, Any] = base
+        self._baseline: deque[float] = deque(maxlen=max(1, int(self.config["baseline_window"])))
+
+    def reset(self) -> None:
+        """Clear the rolling baseline speed history between videos."""
+        self._baseline.clear()
+
+    def _baseline_stats(self) -> tuple[float, float, bool]:
+        """Return ``(baseline_mean, baseline_std, warmed_up)`` from current baseline history."""
+        warmup_segments = int(self.config["warmup_segments"])
+        warmed_up = len(self._baseline) >= warmup_segments
+        if not self._baseline:
+            return 0.0, 0.0, warmed_up
+        arr = np.asarray(self._baseline, dtype=np.float64)
+        return float(np.mean(arr)), float(np.std(arr)), warmed_up
+
+    def _empty_output(self, reason: str) -> DetectorOutput:
+        """Build a safe zero-score, zero-confidence output with all standard meta keys."""
+        baseline_mean, baseline_std, warmed_up = self._baseline_stats()
+        return DetectorOutput(
+            name=self.name,
+            score=0.0,
+            confidence=0.0,
+            meta={
+                "reason": reason,
+                "speed": 0.0,
+                "speed_rise": 0.0,
+                "divergence": 0.0,
+                "direction_entropy": 0.0,
+                "moving_fraction": 0.0,
+                "valid_pairs": 0,
+                "warmed_up": warmed_up,
+                "baseline_mean": baseline_mean,
+                "baseline_std": baseline_std,
+                "contributions": {
+                    "bias": 0.0,
+                    "speed_rise": 0.0,
+                    "divergence": 0.0,
+                    "direction_entropy": 0.0,
+                    "abs_speed": 0.0,
+                },
+            },
+        )
+
+    def predict(self, segment: Segment) -> DetectorOutput:
+        """Compute optical-flow threat score and confidence for one ``Segment``."""
+        try:
+            return self._predict_impl(segment)
+        except Exception as exc:  # noqa: BLE001 - detectors must never raise
+            return self._empty_output(f"error: {exc}")
+
+    def _predict_impl(self, segment: Segment) -> DetectorOutput:
+        if segment is None or not segment.frames or not segment.timestamps:
+            return self._empty_output("empty segment")
+
+        num_items = min(len(segment.frames), len(segment.timestamps))
+        if num_items < 2:
+            return self._empty_output("fewer than 2 frames")
+
+        expected_pairs = num_items - 1
+        max_width = int(self.config["max_width"])
+        min_speed = float(self.config["min_speed_px_s"])
+        blur_ksize = int(self.config["divergence_blur_ksize"])
+        div_scale = float(self.config["divergence_scale"])
+        entropy_bins = int(self.config["entropy_bins"])
+
+        pair_speeds: list[float] = []
+        pair_divs: list[float] = []
+        pair_ents: list[float] = []
+        pair_fracs: list[float] = []
+
+        for idx in range(expected_pairs):
+            frame_prev = segment.frames[idx]
+            frame_curr = segment.frames[idx + 1]
+            t_prev = segment.timestamps[idx]
+            t_curr = segment.timestamps[idx + 1]
+
+            if frame_prev is None or frame_curr is None:
+                continue
+            if not (isinstance(t_prev, (int, float)) and isinstance(t_curr, (int, float))):
+                continue
+            if not (math.isfinite(float(t_prev)) and math.isfinite(float(t_curr))):
+                continue
+
+            dt = float(t_curr) - float(t_prev)
+            if dt <= 0.0:
+                continue
+
+            gray_prev = to_gray_small(np.asarray(frame_prev), max_width=max_width)
+            gray_curr = to_gray_small(np.asarray(frame_curr), max_width=max_width)
+            if gray_prev.size == 0 or gray_curr.size == 0 or gray_prev.shape != gray_curr.shape:
+                continue
+
+            flow = dense_flow(gray_prev, gray_curr, self.config)
+            if flow.size == 0:
+                continue
+
+            speed, moving_frac = flow_magnitude_stats(flow, min_speed_px_s=min_speed, dt=dt)
+            speed_map = np.hypot(flow[..., 0], flow[..., 1]) / dt
+            moving_mask = np.isfinite(speed_map) & (speed_map >= min_speed)
+
+            div = flow_divergence(flow, moving_mask, dt=dt, blur_ksize=blur_ksize, scale=div_scale)
+            ent = flow_direction_entropy(flow, speed_map, moving_mask, bins=entropy_bins)
+
+            pair_speeds.append(speed)
+            pair_divs.append(div)
+            pair_ents.append(ent)
+            pair_fracs.append(moving_frac)
+
+        valid_pairs = len(pair_speeds)
+        if valid_pairs < 1:
+            return self._empty_output("no valid frame pairs")
+
+        speed = float(np.mean(pair_speeds))
+        divergence = float(np.mean(pair_divs))
+        direction_entropy = float(np.mean(pair_ents))
+        moving_fraction = float(np.mean(pair_fracs))
+
+        baseline_mean, baseline_std, warmed_up = self._baseline_stats()
+        rise_clip = float(self.config["speed_rise_clip"])
+        std_floor = float(self.config["baseline_min_std"])
+        if not self._baseline:
+            speed_rise = 0.0
+        else:
+            raw_rise = (speed - baseline_mean) / (baseline_std + std_floor)
+            speed_rise = float(max(-rise_clip, min(rise_clip, raw_rise)))
+
+        abs_speed_ref = max(1e-6, float(self.config["abs_speed_ref"]))
+        abs_speed_term = min(speed / abs_speed_ref, 1.0)
+
+        bias = float(self.config["score_bias"])
+        c_rise = float(self.config["w_rise"]) * max(speed_rise, 0.0)
+        c_div = float(self.config["w_div"]) * divergence
+        c_ent = float(self.config["w_ent"]) * direction_entropy
+        c_abs = float(self.config["w_abs"]) * abs_speed_term
+
+        score = _clip01(_sigmoid(bias + c_rise + c_div + c_ent + c_abs))
+
+        cov_min = float(self.config["confidence_min_coverage"])
+        cov_ref = max(1e-6, float(self.config["confidence_coverage_ref"]))
+        coverage_term = cov_min + (1.0 - cov_min) * min(moving_fraction / cov_ref, 1.0)
+        pairs_term = valid_pairs / float(expected_pairs)
+        warmup_term = 1.0 if warmed_up else float(self.config["confidence_warmup_factor"])
+        confidence = _clip01(coverage_term * pairs_term * warmup_term)
+
+        if score < float(self.config["baseline_update_max_score"]):
+            self._baseline.append(speed)
+
+        return DetectorOutput(
+            name=self.name,
+            score=score,
+            confidence=confidence,
+            meta={
+                "speed": speed,
+                "speed_rise": speed_rise,
+                "divergence": divergence,
+                "direction_entropy": direction_entropy,
+                "moving_fraction": moving_fraction,
+                "valid_pairs": valid_pairs,
+                "warmed_up": warmed_up,
+                "baseline_mean": baseline_mean,
+                "baseline_std": baseline_std,
+                "contributions": {
+                    "bias": bias,
+                    "speed_rise": c_rise,
+                    "divergence": c_div,
+                    "direction_entropy": c_ent,
+                    "abs_speed": c_abs,
+                },
+            },
+        )

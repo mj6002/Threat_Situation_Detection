@@ -17,10 +17,35 @@ alerts:
 
 crowd:
   max_width: 320               # resize frames so width <= max_width (px), preserving aspect ratio
-  min_mag: 0.5                 # minimum per-step flow magnitude (px) to count a pixel as moving
+  min_speed_px_s: 5.0          # PROVISIONAL: minimum speed (px/s) after dt normalisation to count a pixel as moving
   pyr_scale: 0.5               # Farneback image scale (< 1) to build pyramids for each level
   levels: 3                    # Farneback number of pyramid layers
   winsize: 15                  # Farneback averaging window size (px)
   iterations: 3                # Farneback iterations per pyramid level
   poly_n: 5                    # Farneback pixel neighborhood size for polynomial expansion
   poly_sigma: 1.2              # Farneback Gaussian std dev for polynomial expansion smoothing
+
+  # Feature extraction (PROVISIONAL: pending UMN / Violent Flows tuning)
+  divergence_blur_ksize: 5     # PROVISIONAL: odd Gaussian kernel size (px) to smooth u, v before np.gradient
+  divergence_scale: 4.0        # PROVISIONAL: scale factor mapping positive mean divergence (1/s) into [0, 1]
+  entropy_bins: 12             # number of angle bins for magnitude-weighted directional Shannon entropy
+
+  # Rolling baseline (per video, PROVISIONAL)
+  baseline_window: 20          # PROVISIONAL: max segments kept in rolling baseline speed deque
+  warmup_segments: 4           # PROVISIONAL: minimum baseline segments before detector is warmed up
+  baseline_update_max_score: 0.5  # PROVISIONAL: only update baseline when segment score is below this
+  baseline_min_std: 2.0        # PROVISIONAL: std floor (px/s) preventing z-score blow-up on static scenes
+  speed_rise_clip: 5.0         # PROVISIONAL: symmetric z-score clip [-clip, +clip] for speed_rise
+
+  # Score logistic weights (PROVISIONAL: to be tuned in Phase 3)
+  score_bias: -3.0             # PROVISIONAL: logistic bias before sigmoid
+  w_rise: 0.7                  # PROVISIONAL: weight on max(speed_rise, 0)
+  w_div: 2.0                   # PROVISIONAL: weight on scaled positive flow divergence
+  w_ent: 1.0                   # PROVISIONAL: weight on normalised directional entropy
+  w_abs: 2.0                   # PROVISIONAL: weight on absolute speed term min(speed / abs_speed_ref, 1)
+  abs_speed_ref: 80.0          # PROVISIONAL: reference crowd panic speed (px/s) at max_width=320
+
+  # Confidence weights (PROVISIONAL)
+  confidence_warmup_factor: 0.3    # PROVISIONAL: confidence multiplier while baseline is not warmed up
+  confidence_min_coverage: 0.4     # PROVISIONAL: minimum coverage factor when moving_fraction is 0
+  confidence_coverage_ref: 0.05    # PROVISIONAL: moving_fraction at which coverage factor reaches 1.0
