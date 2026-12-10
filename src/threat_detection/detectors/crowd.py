@@ -200,6 +200,53 @@ def _clip01(value: float) -> float:
     return float(max(0.0, min(1.0, value)))
 
 
+def compute_speed_rise(
+    speed: float,
+    baseline_mean: float,
+    baseline_std: float,
+    has_baseline: bool,
+    std_floor: float,
+    rise_clip: float,
+) -> float:
+    """Compute clipped z-score of ``speed`` against the rolling baseline."""
+    if not has_baseline:
+        return 0.0
+    raw_rise = (speed - baseline_mean) / (baseline_std + std_floor)
+    return float(max(-rise_clip, min(rise_clip, raw_rise)))
+
+
+def compute_crowd_score(
+    speed: float,
+    speed_rise: float,
+    divergence: float,
+    direction_entropy: float,
+    config: Mapping[str, Any],
+) -> tuple[float, dict[str, float]]:
+    """Compute logistic crowd threat score in ``[0, 1]`` and per-feature logit contributions.
+
+    Shared by ``CrowdDetector.predict`` and ``scripts/tune_crowd.py`` so tuning and inference
+    always evaluate the exact same scoring formula.
+    """
+    abs_speed_ref = max(1e-6, float(config["abs_speed_ref"]))
+    abs_speed_term = min(max(0.0, speed) / abs_speed_ref, 1.0)
+
+    bias = float(config["score_bias"])
+    c_rise = float(config["w_rise"]) * max(speed_rise, 0.0)
+    c_div = float(config["w_div"]) * divergence
+    c_ent = float(config["w_ent"]) * direction_entropy
+    c_abs = float(config["w_abs"]) * abs_speed_term
+
+    score = _clip01(_sigmoid(bias + c_rise + c_div + c_ent + c_abs))
+    contributions = {
+        "bias": bias,
+        "speed_rise": c_rise,
+        "divergence": c_div,
+        "direction_entropy": c_ent,
+        "abs_speed": c_abs,
+    }
+    return score, contributions
+
+
 class CrowdDetector(Detector):
     """Optical-flow crowd and stampede-condition detector with a per-video rolling baseline."""
 
@@ -329,24 +376,21 @@ class CrowdDetector(Detector):
         moving_fraction = float(np.mean(pair_fracs))
 
         baseline_mean, baseline_std, warmed_up = self._baseline_stats()
-        rise_clip = float(self.config["speed_rise_clip"])
-        std_floor = float(self.config["baseline_min_std"])
-        if not self._baseline:
-            speed_rise = 0.0
-        else:
-            raw_rise = (speed - baseline_mean) / (baseline_std + std_floor)
-            speed_rise = float(max(-rise_clip, min(rise_clip, raw_rise)))
-
-        abs_speed_ref = max(1e-6, float(self.config["abs_speed_ref"]))
-        abs_speed_term = min(speed / abs_speed_ref, 1.0)
-
-        bias = float(self.config["score_bias"])
-        c_rise = float(self.config["w_rise"]) * max(speed_rise, 0.0)
-        c_div = float(self.config["w_div"]) * divergence
-        c_ent = float(self.config["w_ent"]) * direction_entropy
-        c_abs = float(self.config["w_abs"]) * abs_speed_term
-
-        score = _clip01(_sigmoid(bias + c_rise + c_div + c_ent + c_abs))
+        speed_rise = compute_speed_rise(
+            speed=speed,
+            baseline_mean=baseline_mean,
+            baseline_std=baseline_std,
+            has_baseline=bool(self._baseline),
+            std_floor=float(self.config["baseline_min_std"]),
+            rise_clip=float(self.config["speed_rise_clip"]),
+        )
+        score, contributions = compute_crowd_score(
+            speed=speed,
+            speed_rise=speed_rise,
+            divergence=divergence,
+            direction_entropy=direction_entropy,
+            config=self.config,
+        )
 
         cov_min = float(self.config["confidence_min_coverage"])
         cov_ref = max(1e-6, float(self.config["confidence_coverage_ref"]))
@@ -372,12 +416,6 @@ class CrowdDetector(Detector):
                 "warmed_up": warmed_up,
                 "baseline_mean": baseline_mean,
                 "baseline_std": baseline_std,
-                "contributions": {
-                    "bias": bias,
-                    "speed_rise": c_rise,
-                    "divergence": c_div,
-                    "direction_entropy": c_ent,
-                    "abs_speed": c_abs,
-                },
+                "contributions": contributions,
             },
         )

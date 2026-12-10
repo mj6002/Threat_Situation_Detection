@@ -49,3 +49,7 @@ crowd:
   confidence_warmup_factor: 0.3    # PROVISIONAL: confidence multiplier while baseline is not warmed up
   confidence_min_coverage: 0.4     # PROVISIONAL: minimum coverage factor when moving_fraction is 0
   confidence_coverage_ref: 0.05    # PROVISIONAL: moving_fraction at which coverage factor reaches 1.0
+
+  # Evaluation & labelling defaults (PROVISIONAL)
+  label_min_overlap_fraction: 0.5  # minimum overlap fraction with abnormal interval to label a segment abnormal
+  eval_threshold: 0.5              # PROVISIONAL: default score threshold for crowd segment evaluation
