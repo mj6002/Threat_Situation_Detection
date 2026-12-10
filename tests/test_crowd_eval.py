@@ -274,3 +274,73 @@ def test_end_to_end_smoke_label_score_eval_tune_dump(tmp_path: Path):
     assert "suggested_crowd" in suggestion
     assert fail_dir.exists()
 
+
+def test_make_segment_labels_refuses_missing_onset(tmp_path: Path):
+    clip1 = tmp_path / "scene1.avi"
+    _write_synthetic_clip(clip1, seed=3, total_frames=20)
+    events_csv = tmp_path / "events_missing.csv"
+    events_csv.write_text(
+        f"clip_path,scene_id,abnormal_start_s,abnormal_end_s\n{clip1},scene_1,,\n",
+        encoding="utf-8",
+    )
+
+    repo_root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "make_segment_labels.py"),
+            "--events",
+            str(events_csv),
+            "--config",
+            str(repo_root / "configs" / "default.yaml"),
+            "--out",
+            str(tmp_path / "segments.csv"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "missing abnormal_start_s" in proc.stderr.lower()
+
+
+def test_scrub_video_all_and_multipages(tmp_path: Path):
+    clip1 = tmp_path / "umn_s1_q01.avi"
+    clip2 = tmp_path / "umn_s2_q02.avi"
+    _write_synthetic_clip(clip1, seed=4, fps=10.0, total_frames=40)  # 8 thumbs at 0.5s
+    _write_synthetic_clip(clip2, seed=5, fps=10.0, total_frames=25)  # 5 thumbs at 0.5s
+
+    events_csv = tmp_path / "events.csv"
+    events_csv.write_text(
+        "clip_path,scene_id,abnormal_start_s,abnormal_end_s\n"
+        f"{clip1},scene_1,,\n"
+        f"{clip2},scene_2,,\n",
+        encoding="utf-8",
+    )
+
+    repo_root = Path(__file__).resolve().parents[1]
+    scrub_dir = tmp_path / "scrub"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "scrub_video.py"),
+            "--all",
+            "--events",
+            str(events_csv),
+            "--step-seconds",
+            "0.5",
+            "--max-per-sheet",
+            "5",
+            "--out-dir",
+            str(scrub_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    # clip1 has 8 thumbs -> 2 pages (_part01, _part02); clip2 has 5 thumbs -> 1 page
+    assert (scrub_dir / "umn_s1_q01_part01.png").exists()
+    assert (scrub_dir / "umn_s1_q01_part02.png").exists()
+    assert (scrub_dir / "umn_s2_q02.png").exists()
+

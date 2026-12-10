@@ -48,6 +48,15 @@ def generate_segment_labels(
     )
 
     events = load_events_csv(events_path)
+    if not events:
+        raise ValueError(f"No clip rows found in {events_path}")
+    missing_onsets = [str(ev["clip_path"]) for ev in events if ev["abnormal_start_s"] is None]
+    if missing_onsets:
+        raise ValueError(
+            "Refusing to generate segment labels: missing abnormal_start_s for "
+            f"{len(missing_onsets)} clip(s) (first: {missing_onsets[0]}). "
+            "Annotate all panic onset times first."
+        )
     rows: list[dict[str, object]] = []
     for ev in events:
         clip_str = str(ev["clip_path"])
@@ -111,7 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Generate segment labels CSV and print summary counts."""
     args = build_parser().parse_args(argv)
-    rows = generate_segment_labels(args.events, args.config, args.min_overlap)
+    try:
+        rows = generate_segment_labels(args.events, args.config, args.min_overlap)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=LABEL_COLUMNS)

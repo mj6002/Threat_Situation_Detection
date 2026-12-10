@@ -4,8 +4,8 @@
 
 ## 1. Setup
 
-- **Primary dataset**: UMN unusual crowd activity (11 staged clips across 3 scenes; fixed camera; crowd switches from walking to sudden running).
-- **Clip annotations**: `data/labels/umn_events.csv` (generated from `data/labels/umn_events.template.csv`).
+- **Primary dataset**: UMN unusual crowd activity — 1 concatenated video (`data/raw/umn/Crowd-Activity-All.avi`, 30 fps) split into 11 sequences across 3 scenes (`scene_1` lawn: 2 clips, `scene_2` indoor: 6 clips, `scene_3` plaza: 3 clips) at visually verified cut frames `625, 1453, 2002, 2687, 3455, 4018, 4929, 5596, 6254, 6931` (`data/raw/umn/clips/umn_s<scene>_q<NN>.avi`).
+- **Clip annotations**: `data/labels/umn_events.csv` (template in `data/labels/umn_events.template.csv`).
 - **Segment sampling**: `sampling.every_seconds` = `0.5` s, `sampling.frames_per_segment` = `6` (from `configs/default.yaml`, via `threat_detection.io.video.iter_segments`).
 - **Segment labelling**: A segment is labelled `abnormal` (`1`) if it overlaps `[abnormal_start_s, abnormal_end_s]` by `>= 0.5` (`crowd.label_min_overlap_fraction`).
 - **Evaluation split**: Leave-one-scene-out (LOSO) across the 3 UMN scenes — tune on 2 scenes, test on the 1 held-out scene. Main metrics report held-out test performance only.
@@ -100,7 +100,7 @@ Source file: `outputs/results/violent_flows_eval.json` (`TBD — run scripts/eva
 
 ## 8. Limitations
 
-- **UMN dataset constraints**: UMN consists of only 11 staged clips across 3 scenes, recorded with a fixed camera and sparse, choreographed crowds. Results on UMN may not transfer to real, dense, unstructured public crowds, moving cameras, or outdoor lighting changes.
+- **UMN dataset constraints**: UMN is small and staged (11 clips across 3 scenes, fixed camera, sparse staged crowds). Results on UMN may not transfer to real, dense, unstructured public crowds, moving cameras, or outdoor lighting changes.
 - **Violent Flows proxy nature**: Violent Flows is low-resolution and captures crowd violence rather than stampede/evacuation events, so it is strictly a proxy test of abnormal crowd motion rather than a direct stampede benchmark.
 - **Optical-flow assumptions**: Dense Farneback optical flow reacts to global camera motion, sudden illumination changes, and compression artefacts, which is why human review remains required before taking action.
 
