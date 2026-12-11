@@ -13,13 +13,16 @@ import yaml
 
 from threat_detection.detectors.crowd import CrowdDetector, compute_crowd_score, load_crowd_config
 from threat_detection.detectors.crowd_eval_utils import (
+    check_segment_label_counts,
     compute_classification_metrics,
     compute_clip_latencies,
     evaluate_predictions,
+    iter_sliding_segments,
     label_segment_interval,
     leave_one_scene_out_splits,
     rescore_rows_with_config,
 )
+from threat_detection.io.video import iter_segments
 from threat_detection.types import Segment
 
 
@@ -343,4 +346,51 @@ def test_scrub_video_all_and_multipages(tmp_path: Path):
     assert (scrub_dir / "umn_s1_q01_part01.png").exists()
     assert (scrub_dir / "umn_s1_q01_part02.png").exists()
     assert (scrub_dir / "umn_s2_q02.png").exists()
+
+
+def test_sliding_segments_first_matches_iter_segments_exactly(tmp_path: Path):
+    clip = tmp_path / "sliding.avi"
+    _write_synthetic_clip(clip, seed=8, fps=10.0, total_frames=60)
+
+    base_segs = list(iter_segments(str(clip), every_seconds=0.5, frames_per_segment=6))
+    slide_segs = list(iter_sliding_segments(str(clip), every_seconds=0.5, frames_per_segment=6, hop_seconds=0.5))
+
+    assert len(base_segs) >= 1 and len(slide_segs) > len(base_segs)
+    assert slide_segs[0].timestamps == base_segs[0].timestamps
+    for f_slide, f_base in zip(slide_segs[0].frames, base_segs[0].frames):
+        assert np.array_equal(f_slide, f_base)
+
+    # hop=0 reproduces non-overlapping iter_segments completely
+    zero_hop = list(iter_sliding_segments(str(clip), every_seconds=0.5, frames_per_segment=6, hop_seconds=0.0))
+    assert [s.timestamps for s in zero_hop] == [s.timestamps for s in base_segs]
+
+
+def test_sliding_segments_hop_intervals(tmp_path: Path):
+    clip = tmp_path / "hops.avi"
+    _write_synthetic_clip(clip, seed=9, fps=10.0, total_frames=60)  # 6.0s -> 12 sampled frames at 0.5s
+
+    segs_05 = list(iter_sliding_segments(str(clip), every_seconds=0.5, frames_per_segment=6, hop_seconds=0.5))
+    starts_05 = [s.start for s in segs_05]
+    assert starts_05 == pytest.approx([0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0])
+
+    segs_10 = list(iter_sliding_segments(str(clip), every_seconds=0.5, frames_per_segment=6, hop_seconds=1.0))
+    starts_10 = [s.start for s in segs_10]
+    assert starts_10 == pytest.approx([0.0, 1.0, 2.0, 3.0])
+
+
+def test_check_segment_label_counts_exception_list():
+    rows = [
+        {"clip_path": "a.avi", "label": 0},
+        {"clip_path": "a.avi", "label": 1},
+        {"clip_path": "a.avi", "label": 1},
+        {"clip_path": "a.avi", "label": 1},
+        {"clip_path": "q11.avi", "label": 0},
+        {"clip_path": "q11.avi", "label": 1},
+    ]
+    with pytest.raises(ValueError, match="q11.avi"):
+        check_segment_label_counts(rows, min_abnormal=3, truncated_clips=())
+
+    summary, warnings = check_segment_label_counts(rows, min_abnormal=3, truncated_clips=["q11.avi"])
+    assert len(summary) == 2
+    assert len(warnings) == 1 and "q11.avi" in warnings[0]
 

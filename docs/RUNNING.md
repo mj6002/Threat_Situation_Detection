@@ -28,6 +28,8 @@ Place `Crowd-Activity-All.avi` under `data/raw/umn/`, inspect cut thumbnails fir
 
 ## 4. Scrub clips and generate segment labels
 
+Uses sliding windows (`crowd.eval_hop_s: 0.5` s in `configs/default.yaml`; pass `--hop 0` for non-overlapping) and checks `>= 3` abnormal segments per clip (with `crowd.eval_truncated_clips` exceptions).
+
 ```powershell
 .venv\Scripts\python.exe scripts/scrub_video.py --all
 # Annotate abnormal_start_s (and optional abnormal_end_s) in data/labels/umn_events.csv
@@ -52,6 +54,8 @@ Note the `<config_hash>` printed in `outputs/scores/crowd_umn_<config_hash>.csv`
 
 ```powershell
 .venv\Scripts\python.exe scripts/eval_crowd.py --scores outputs/scores/crowd_umn_<config_hash>.csv --labels outputs/labels/umn_segments.csv --events data/labels/umn_events.csv --config configs/default.yaml --out-json outputs/results/crowd_eval.json
+# Optional: evaluate per-fold tuned parameters on held-out scenes
+.venv\Scripts\python.exe scripts/eval_crowd.py --scores outputs/scores/crowd_umn_<config_hash>.csv --labels outputs/labels/umn_segments.csv --events data/labels/umn_events.csv --config configs/default.yaml --tuning-yaml outputs/results/crowd_tuning_suggestion.yaml --out-json outputs/results/crowd_eval_tuned.json
 ```
 
 ## 8. Dump top-k failure strips
@@ -70,6 +74,8 @@ Note the `<config_hash>` printed in `outputs/scores/crowd_umn_<config_hash>.csv`
 
 ```powershell
 .venv\Scripts\python.exe scripts/demo_pipeline.py --video data/raw/umn/clips/umn_s1_q01.avi --config configs/default.yaml
+# Optional: apply tuned weights in memory without modifying configs/default.yaml
+.venv\Scripts\python.exe scripts/demo_pipeline.py --video data/raw/umn/clips/umn_s1_q01.avi --config configs/default.yaml --crowd-override-yaml outputs/results/crowd_tuning_suggestion.yaml
 ```
 
 ## Not yet available
@@ -78,4 +84,3 @@ Note the `<config_hash>` printed in `outputs/scores/crowd_umn_<config_hash>.csv`
 - **Risk-pattern detector** (B6 — `src/threat_detection/detectors/harassment.py` stub)
 - **Alert log and Streamlit review dashboard** (B8 — `app/`)
 - **Shared pipeline runner** (config-driven builder/CLI entrypoint — pending shared-file issue)
-

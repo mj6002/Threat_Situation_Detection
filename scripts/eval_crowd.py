@@ -19,12 +19,14 @@ if str(_SRC_DIR) not in sys.path:
 
 from threat_detection.detectors.crowd_eval_utils import (
     compute_classification_metrics,
+    compute_clip_latencies,
     compute_false_alarms_per_hour_by_clip,
     evaluate_predictions,
     join_scores_and_labels,
     leave_one_scene_out_splits,
     load_csv_dicts,
     load_events_csv,
+    rescore_rows_with_config,
 )
 
 
@@ -106,18 +108,30 @@ def evaluate_loso(
     events_path: Path,
     config_path: Path,
     threshold_override: float | None = None,
+    tuning_yaml: Path | None = None,
 ) -> dict[str, Any]:
     """Run leave-one-scene-out evaluation on cached scores and segment labels."""
     with config_path.open("r", encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh) or {}
 
+    crowd_cfg = cfg.get("crowd", {})
     threshold = (
         float(threshold_override)
         if threshold_override is not None
-        else float(cfg.get("crowd", {}).get("eval_threshold", 0.5))
+        else float(crowd_cfg.get("eval_threshold", 0.5))
     )
     min_confidence = float(cfg.get("fusion", {}).get("min_confidence", 0.3))
     alerts_cfg = cfg["alerts"]
+    truncated_clips = [str(c) for c in crowd_cfg.get("eval_truncated_clips", [])]
+
+    fold_tuning_map: dict[str, dict[str, float]] = {}
+    if tuning_yaml is not None:
+        with tuning_yaml.open("r", encoding="utf-8") as fh:
+            tune_data = yaml.safe_load(fh) or {}
+        for f in tune_data.get("folds", []):
+            fold_tuning_map[str(f["held_out_scene"])] = {
+                k: float(v) for k, v in dict(f["best_params"]).items()
+            }
 
     score_rows = load_csv_dicts(scores_path)
     label_rows = load_csv_dicts(labels_path)
@@ -132,16 +146,28 @@ def evaluate_loso(
     folds: list[dict[str, Any]] = []
     det_evals: list[dict[str, Any]] = []
     base_evals: list[dict[str, Any]] = []
+    all_clip_latencies: list[dict[str, Any]] = []
 
     for held_out_scene, tune_rows, test_rows in splits:
+        fold_thresh = threshold
+        eval_test_rows = test_rows
+        if held_out_scene in fold_tuning_map:
+            tuned_params = fold_tuning_map[held_out_scene]
+            tuned_cfg = {**crowd_cfg, **tuned_params}
+            rescored = rescore_rows_with_config(test_rows, tuned_cfg)
+            eval_test_rows = [{**r, "score": s} for r, s in zip(test_rows, rescored)]
+            if threshold_override is None and "eval_threshold" in tuned_params:
+                fold_thresh = float(tuned_params["eval_threshold"])
+
         det_eval = evaluate_predictions(
-            test_rows,
+            eval_test_rows,
             events_by_clip=events_by_clip,
-            threshold=threshold,
+            threshold=fold_thresh,
             min_confidence=min_confidence,
             alerts_cfg=alerts_cfg,
             score_key="score",
             apply_confidence_gate=True,
+            truncated_clips=truncated_clips,
         )
 
         speed_thresh = select_best_speed_threshold(tune_rows, events_by_clip)
@@ -153,13 +179,16 @@ def evaluate_loso(
             alerts_cfg=None,
             score_key="baseline_speed",
             apply_confidence_gate=False,
+            truncated_clips=truncated_clips,
         )
 
         det_evals.append(det_eval)
         base_evals.append(base_eval)
+        all_clip_latencies.extend(det_eval["latency"]["per_clip"])
         folds.append(
             {
                 "held_out_scene": held_out_scene,
+                "threshold_used": fold_thresh,
                 "tune_segments": len(tune_rows),
                 "test_segments": len(test_rows),
                 "baseline_speed_threshold": speed_thresh,
@@ -168,15 +197,39 @@ def evaluate_loso(
             }
         )
 
+    def _agg_lat(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        seg_vals = [float(x["segment_latency_s"]) for x in items if x["segment_latency_s"] is not None]
+        seg_misses = sum(1 for x in items if x["segment_miss"])
+        alt_vals = [float(x["alert_latency_s"]) for x in items if x["alert_latency_s"] is not None]
+        alt_misses = sum(1 for x in items if x["alert_miss"])
+        return {
+            "total_events": len(items),
+            "segment_mean_latency_s": float(np.mean(seg_vals)) if seg_vals else None,
+            "segment_misses": seg_misses,
+            "alert_mean_latency_s": float(np.mean(alt_vals)) if alt_vals else None,
+            "alert_misses": alt_misses,
+        }
+
+    non_trunc = [c for c in all_clip_latencies if not c["truncated"]]
+    trunc_only = [c for c in all_clip_latencies if c["truncated"]]
+    _ = compute_clip_latencies  # keep imported for direct consumers
+
     return {
         "protocol": "leave_one_scene_out",
         "threshold": threshold,
+        "tuning_yaml": str(tuning_yaml) if tuning_yaml is not None else None,
         "min_confidence": min_confidence,
+        "truncated_clips": truncated_clips,
         "num_folds": len(folds),
         "folds": folds,
         "mean_test_metrics": {
             "crowd_detector": _summarize_fold_means(det_evals),
             "speed_baseline": _summarize_fold_means(base_evals),
+        },
+        "pooled_latency": {
+            "with_truncated": _agg_lat(all_clip_latencies),
+            "without_truncated": _agg_lat(non_trunc),
+            "truncated_clips_detail": trunc_only,
         },
     }
 
@@ -231,6 +284,32 @@ def format_summary_table(report: Mapping[str, Any]) -> str:
             f"{lat_s:>8} "
             f"{mm['exclude_low_conf']['excluded_count_total']:>6}"
         )
+
+    pooled = report.get("pooled_latency", {})
+    with_t = pooled.get("with_truncated", {})
+    without_t = pooled.get("without_truncated", {})
+    if with_t:
+        w_alt = with_t.get("alert_mean_latency_s")
+        wo_alt = without_t.get("alert_mean_latency_s")
+        w_seg = with_t.get("segment_mean_latency_s")
+        wo_seg = without_t.get("segment_mean_latency_s")
+        lines.append(
+            f"Pooled latency (with truncated, n={with_t.get('total_events')}): "
+            f"seg={f'{w_seg:.2f}s' if w_seg is not None else 'miss'} (misses={with_t.get('segment_misses')}), "
+            f"alert={f'{w_alt:.2f}s' if w_alt is not None else 'miss'} (misses={with_t.get('alert_misses')})"
+        )
+        lines.append(
+            f"Pooled latency (excl. truncated, n={without_t.get('total_events')}): "
+            f"seg={f'{wo_seg:.2f}s' if wo_seg is not None else 'miss'} (misses={without_t.get('segment_misses')}), "
+            f"alert={f'{wo_alt:.2f}s' if wo_alt is not None else 'miss'} (misses={without_t.get('alert_misses')})"
+        )
+        for tc in pooled.get("truncated_clips_detail", []):
+            tc_alt = tc.get("alert_latency_s")
+            lines.append(
+                f"  Truncated clip {Path(tc['clip_path']).name}: "
+                f"alert_lat={f'{tc_alt:.2f}s' if tc_alt is not None else 'miss'} "
+                f"({tc.get('note')})"
+            )
     return "\n".join(lines)
 
 
@@ -253,6 +332,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--threshold", type=float, default=None, help="Score threshold override")
     parser.add_argument(
+        "--tuning-yaml",
+        type=Path,
+        default=None,
+        help="Optional crowd_tuning_suggestion.yaml to evaluate per-fold tuned parameters on held-out scenes",
+    )
+    parser.add_argument(
         "--out-json",
         type=Path,
         default=Path("outputs/results/crowd_eval.json"),
@@ -270,6 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         events_path=args.events,
         config_path=args.config,
         threshold_override=args.threshold,
+        tuning_yaml=args.tuning_yaml,
     )
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

@@ -14,8 +14,12 @@ _SRC_DIR = _REPO_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from threat_detection.detectors.crowd_eval_utils import label_segment_interval, load_events_csv
-from threat_detection.io.video import iter_segments
+from threat_detection.detectors.crowd_eval_utils import (
+    check_segment_label_counts,
+    iter_sliding_segments,
+    label_segment_interval,
+    load_events_csv,
+)
 
 LABEL_COLUMNS = ["clip_path", "scene_id", "seg_idx", "start", "end", "label"]
 
@@ -33,6 +37,7 @@ def generate_segment_labels(
     events_path: Path,
     config_path: Path,
     min_overlap: float | None = None,
+    hop_seconds: float | None = None,
 ) -> list[dict[str, object]]:
     """Build pipeline segments for every clip in ``events_path`` and label each segment."""
     with config_path.open("r", encoding="utf-8") as fh:
@@ -41,11 +46,13 @@ def generate_segment_labels(
     sampling_cfg = cfg["sampling"]
     every_seconds = float(sampling_cfg["every_seconds"])
     frames_per_segment = int(sampling_cfg["frames_per_segment"])
+    crowd_cfg = cfg.get("crowd", {})
     overlap_thresh = (
         float(min_overlap)
         if min_overlap is not None
-        else float(cfg.get("crowd", {}).get("label_min_overlap_fraction", 0.5))
+        else float(crowd_cfg.get("label_min_overlap_fraction", 0.5))
     )
+    hop = float(hop_seconds) if hop_seconds is not None else float(crowd_cfg.get("eval_hop_s", 0.5))
 
     events = load_events_csv(events_path)
     if not events:
@@ -61,10 +68,11 @@ def generate_segment_labels(
     for ev in events:
         clip_str = str(ev["clip_path"])
         resolved = resolve_clip_path(clip_str)
-        segments = iter_segments(
+        segments = iter_sliding_segments(
             str(resolved),
             every_seconds=every_seconds,
             frames_per_segment=frames_per_segment,
+            hop_seconds=hop,
         )
         for seg_idx, seg in enumerate(segments):
             lbl = label_segment_interval(
@@ -114,17 +122,60 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Minimum overlap fraction with abnormal interval (default: crowd.label_min_overlap_fraction)",
     )
+    parser.add_argument(
+        "--hop",
+        type=float,
+        default=None,
+        help="Sliding-window hop in seconds (default: crowd.eval_hop_s; 0 = non-overlapping)",
+    )
+    parser.add_argument(
+        "--min-abnormal",
+        type=int,
+        default=3,
+        help="Minimum abnormal segments required per clip (default: 3)",
+    )
+    parser.add_argument(
+        "--truncated-clips",
+        type=str,
+        default=None,
+        help="Comma-separated clip filenames allowed < --min-abnormal (default: crowd.eval_truncated_clips)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Generate segment labels CSV and print summary counts."""
+    """Generate segment labels CSV, sanity-check counts, and print summary."""
     args = build_parser().parse_args(argv)
     try:
-        rows = generate_segment_labels(args.events, args.config, args.min_overlap)
+        rows = generate_segment_labels(args.events, args.config, args.min_overlap, args.hop)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+
+    with args.config.open("r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh) or {}
+    if args.truncated_clips is not None:
+        truncated = [c.strip() for c in args.truncated_clips.split(",") if c.strip()]
+    else:
+        truncated = [str(c) for c in cfg.get("crowd", {}).get("eval_truncated_clips", [])]
+
+    try:
+        per_clip, warnings = check_segment_label_counts(
+            rows, min_abnormal=args.min_abnormal, truncated_clips=truncated
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    for w in warnings:
+        print(w, file=sys.stderr)
+    for item in per_clip:
+        note = " [truncated exception]" if item["truncated_exception"] else ""
+        print(
+            f"  {item['clip_name']:<18} total={item['total']:>2} "
+            f"normal={item['normal']:>2} abnormal={item['abnormal']:>2}{note}"
+        )
+
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=LABEL_COLUMNS)

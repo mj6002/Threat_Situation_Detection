@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 import math
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,46 @@ from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
 from threat_detection.alerts.temporal import PersistenceAlerter
 from threat_detection.detectors.crowd import compute_crowd_score, compute_speed_rise
 from threat_detection.evaluation.metrics import false_alarms_per_hour
+from threat_detection.io.video import iter_segments, sample_frames
+from threat_detection.types import Segment
+
+
+def iter_sliding_segments(
+    path: str,
+    every_seconds: float = 0.5,
+    frames_per_segment: int = 6,
+    hop_seconds: float = 0.5,
+) -> Iterator[Segment]:
+    """Yield fixed-length ``Segment`` windows starting every ``hop_seconds``.
+
+    Uses ``io.video.sample_frames`` so sampled frames and timestamps match ``io.video.iter_segments``.
+    When ``hop_seconds <= 0``, delegates directly to ``iter_segments`` (non-overlapping).
+    """
+    if hop_seconds <= 0.0:
+        yield from iter_segments(path, every_seconds=every_seconds, frames_per_segment=frames_per_segment)
+        return
+
+    hop_steps = max(1, round(hop_seconds / every_seconds))
+    buf_frames: deque[object] = deque()
+    buf_stamps: deque[float] = deque()
+    skip = 0
+
+    for t, frame in sample_frames(path, every_seconds=every_seconds):
+        if skip > 0:
+            skip -= 1
+            continue
+        buf_frames.append(frame)
+        buf_stamps.append(t)
+        if len(buf_frames) == frames_per_segment:
+            yield Segment(frames=list(buf_frames), timestamps=list(buf_stamps))
+            if hop_steps >= frames_per_segment:
+                buf_frames.clear()
+                buf_stamps.clear()
+                skip = hop_steps - frames_per_segment
+            else:
+                for _ in range(hop_steps):
+                    buf_frames.popleft()
+                    buf_stamps.popleft()
 
 
 def load_events_csv(events_path: Path) -> list[dict[str, Any]]:
@@ -173,24 +213,79 @@ def compute_false_alarms_per_hour_by_clip(
     return float(false_alarms_per_hour(alert_times, true_windows, video_hours=offset_s / 3600.0))
 
 
+def check_segment_label_counts(
+    rows: Sequence[Mapping[str, Any]],
+    min_abnormal: int = 3,
+    truncated_clips: Sequence[str] = (),
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Verify per-clip normal/abnormal segment counts, allowing explicit truncated exceptions.
+
+    Returns ``(per_clip_counts, warnings)`` and raises ``ValueError`` if any non-excepted clip
+    has fewer than ``min_abnormal`` abnormal segments, or if any excepted clip has 0 abnormal
+    segments.
+    """
+    grouped: dict[str, list[int]] = defaultdict(list)
+    for r in rows:
+        grouped[str(r["clip_path"])].append(int(r["label"]))
+
+    excepted = {Path(c).name for c in truncated_clips} | {str(c) for c in truncated_clips}
+    summary: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    failures: list[str] = []
+
+    for clip_path, labels in grouped.items():
+        clip_name = Path(clip_path).name
+        normal_cnt = labels.count(0)
+        abn_cnt = labels.count(1)
+        is_excepted = clip_path in excepted or clip_name in excepted
+        summary.append(
+            {
+                "clip_path": clip_path,
+                "clip_name": clip_name,
+                "total": len(labels),
+                "normal": normal_cnt,
+                "abnormal": abn_cnt,
+                "truncated_exception": is_excepted,
+            }
+        )
+        if abn_cnt < min_abnormal:
+            if is_excepted and abn_cnt >= 1:
+                warnings.append(
+                    f"WARNING: excepted truncated clip {clip_name} has {abn_cnt} abnormal segment(s) (< {min_abnormal})."
+                )
+            else:
+                failures.append(f"{clip_name}: abnormal={abn_cnt} (< {min_abnormal})")
+
+    if failures:
+        raise ValueError("Segment label sanity check failed: " + ", ".join(failures))
+    return summary, warnings
+
+
 def compute_clip_latencies(
     rows: Sequence[Mapping[str, Any]],
     events_by_clip: Mapping[str, Mapping[str, Any]],
     score_threshold: float,
     alerts_cfg: Mapping[str, Any] | None = None,
     score_key: str = "score",
+    truncated_clips: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Compute segment-level and PersistenceAlerter-level detection latency per clip."""
     grouped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for row in rows:
         grouped[str(row["clip_path"])].append(row)
 
+    truncated_set = {Path(c).name for c in truncated_clips} | {str(c) for c in truncated_clips}
     per_clip: list[dict[str, Any]] = []
     seg_latencies: list[float] = []
     alert_latencies: list[float] = []
+    seg_latencies_no_trunc: list[float] = []
+    alert_latencies_no_trunc: list[float] = []
     seg_misses = 0
     alert_misses = 0
+    seg_misses_no_trunc = 0
+    alert_misses_no_trunc = 0
     total_events = 0
+    total_events_no_trunc = 0
 
     for clip_path, clip_rows in sorted(grouped.items()):
         ev = events_by_clip.get(clip_path)
@@ -198,7 +293,10 @@ def compute_clip_latencies(
             continue
         ab_start = float(ev["abnormal_start_s"])
         ab_end = math.inf if ev.get("abnormal_end_s") is None else float(ev["abnormal_end_s"])
+        is_trunc = clip_path in truncated_set or Path(clip_path).name in truncated_set
         total_events += 1
+        if not is_trunc:
+            total_events_no_trunc += 1
 
         ordered = sorted(clip_rows, key=lambda r: float(r["start"]))
         seg_lat: float | None = None
@@ -213,8 +311,12 @@ def compute_clip_latencies(
 
         if seg_lat is None:
             seg_misses += 1
+            if not is_trunc:
+                seg_misses_no_trunc += 1
         else:
             seg_latencies.append(seg_lat)
+            if not is_trunc:
+                seg_latencies_no_trunc.append(seg_lat)
 
         alert_lat: float | None = None
         if alerts_cfg is not None:
@@ -232,13 +334,19 @@ def compute_clip_latencies(
 
             if alert_lat is None:
                 alert_misses += 1
+                if not is_trunc:
+                    alert_misses_no_trunc += 1
             else:
                 alert_latencies.append(alert_lat)
+                if not is_trunc:
+                    alert_latencies_no_trunc.append(alert_lat)
 
         per_clip.append(
             {
                 "clip_path": clip_path,
                 "abnormal_start_s": ab_start,
+                "truncated": is_trunc,
+                "note": "truncated panic (about 2 s of footage)" if is_trunc else None,
                 "segment_latency_s": seg_lat,
                 "segment_miss": seg_lat is None,
                 "alert_latency_s": alert_lat,
@@ -252,6 +360,13 @@ def compute_clip_latencies(
         "segment_misses": seg_misses,
         "alert_mean_latency_s": float(np.mean(alert_latencies)) if alert_latencies else None,
         "alert_misses": alert_misses if alerts_cfg is not None else None,
+        "without_truncated": {
+            "total_events": total_events_no_trunc,
+            "segment_mean_latency_s": float(np.mean(seg_latencies_no_trunc)) if seg_latencies_no_trunc else None,
+            "segment_misses": seg_misses_no_trunc,
+            "alert_mean_latency_s": float(np.mean(alert_latencies_no_trunc)) if alert_latencies_no_trunc else None,
+            "alert_misses": alert_misses_no_trunc if alerts_cfg is not None else None,
+        },
         "per_clip": per_clip,
     }
 
@@ -277,6 +392,7 @@ def evaluate_predictions(
     alerts_cfg: Mapping[str, Any] | None = None,
     score_key: str = "score",
     apply_confidence_gate: bool = True,
+    truncated_clips: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Evaluate segment metrics (both low-confidence modes), FA/hr, latency, and inference ms."""
     y_true = [int(r["label"]) for r in rows]
@@ -303,6 +419,7 @@ def evaluate_predictions(
         score_threshold=threshold,
         alerts_cfg=alerts_cfg,
         score_key=score_key,
+        truncated_clips=truncated_clips,
     )
 
     inf_times = [float(r["inference_ms"]) for r in rows if "inference_ms" in r and r["inference_ms"] != ""]

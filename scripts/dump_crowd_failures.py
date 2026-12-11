@@ -20,8 +20,11 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from threat_detection.detectors.crowd import dense_flow, to_gray_small
-from threat_detection.detectors.crowd_eval_utils import join_scores_and_labels, load_csv_dicts
-from threat_detection.io.video import iter_segments
+from threat_detection.detectors.crowd_eval_utils import (
+    iter_sliding_segments,
+    join_scores_and_labels,
+    load_csv_dicts,
+)
 
 
 def _resolve_clip(clip_path_str: str) -> Path:
@@ -67,6 +70,7 @@ def dump_failures(
     k: int = 4,
     threshold_override: float | None = None,
     scene_filter: str | None = None,
+    hop_seconds: float | None = None,
 ) -> tuple[int, int]:
     """Save top-k false positives and false negatives as image strips + JSON sidecars."""
     with config_path.open("r", encoding="utf-8") as fh:
@@ -76,6 +80,7 @@ def dump_failures(
     every_seconds = float(sampling_cfg["every_seconds"])
     frames_per_segment = int(sampling_cfg["frames_per_segment"])
     crowd_cfg = cfg["crowd"]
+    hop = float(hop_seconds) if hop_seconds is not None else float(crowd_cfg.get("eval_hop_s", 0.5))
     threshold = (
         float(threshold_override)
         if threshold_override is not None
@@ -111,7 +116,12 @@ def dump_failures(
     for clip_str, indices in needed_by_clip.items():
         resolved = _resolve_clip(clip_str)
         for seg_idx, seg in enumerate(
-            iter_segments(str(resolved), every_seconds=every_seconds, frames_per_segment=frames_per_segment)
+            iter_sliding_segments(
+                str(resolved),
+                every_seconds=every_seconds,
+                frames_per_segment=frames_per_segment,
+                hop_seconds=hop,
+            )
         ):
             if seg_idx in indices:
                 segment_cache[(clip_str, seg_idx)] = [np.asarray(f) for f in seg.frames]
@@ -163,6 +173,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("outputs/failures/crowd"),
         help="Output directory for strips and JSON sidecars (default: outputs/failures/crowd)",
     )
+    parser.add_argument(
+        "--hop",
+        type=float,
+        default=None,
+        help="Sliding-window hop in seconds (default: crowd.eval_hop_s; 0 = non-overlapping)",
+    )
     return parser
 
 
@@ -177,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         k=args.k,
         threshold_override=args.threshold,
         scene_filter=args.scene,
+        hop_seconds=args.hop,
     )
     print(f"dumped_fp={fp_cnt} | dumped_fn={fn_cnt} | dir={args.out_dir}")
     return 0

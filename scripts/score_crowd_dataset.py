@@ -20,8 +20,7 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from threat_detection.detectors.crowd import CrowdDetector, to_gray_small
-from threat_detection.detectors.crowd_eval_utils import load_events_csv
-from threat_detection.io.video import iter_segments
+from threat_detection.detectors.crowd_eval_utils import iter_sliding_segments, load_events_csv
 
 SCORE_COLUMNS = [
     "clip_path",
@@ -67,16 +66,24 @@ def _resolve_clip_path(clip_path_str: str) -> Path:
     return alt if alt.exists() else p
 
 
-def score_crowd_dataset(events_path: Path, config_path: Path) -> tuple[list[dict[str, Any]], str]:
+def score_crowd_dataset(
+    events_path: Path,
+    config_path: Path,
+    hop_seconds: float | None = None,
+) -> tuple[list[dict[str, Any]], str]:
     """Run ``CrowdDetector`` sequentially per clip and return cached feature/score rows."""
     with config_path.open("r", encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh) or {}
 
-    cfg_hash = compute_config_hash(cfg)
     sampling_cfg = cfg["sampling"]
     every_seconds = float(sampling_cfg["every_seconds"])
     frames_per_segment = int(sampling_cfg["frames_per_segment"])
     crowd_cfg = cfg["crowd"]
+    hop = float(hop_seconds) if hop_seconds is not None else float(crowd_cfg.get("eval_hop_s", 0.5))
+    cfg_for_hash = dict(cfg)
+    if hop_seconds is not None:
+        cfg_for_hash["crowd"] = {**crowd_cfg, "eval_hop_s": hop}
+    cfg_hash = compute_config_hash(cfg_for_hash)
     max_width = int(crowd_cfg["max_width"])
 
     detector = CrowdDetector(crowd_cfg)
@@ -88,10 +95,11 @@ def score_crowd_dataset(events_path: Path, config_path: Path) -> tuple[list[dict
         resolved = _resolve_clip_path(clip_str)
         detector.reset()
 
-        segments = iter_segments(
+        segments = iter_sliding_segments(
             str(resolved),
             every_seconds=every_seconds,
             frames_per_segment=frames_per_segment,
+            hop_seconds=hop,
         )
         for seg_idx, seg in enumerate(segments):
             t0 = time.perf_counter()
@@ -160,13 +168,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output cached scores CSV (default: outputs/scores/crowd_umn_<config_hash>.csv)",
     )
+    parser.add_argument(
+        "--hop",
+        type=float,
+        default=None,
+        help="Sliding-window hop in seconds (default: crowd.eval_hop_s; 0 = non-overlapping)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Score dataset segments and write cached CSV."""
     args = build_parser().parse_args(argv)
-    rows, cfg_hash = score_crowd_dataset(args.events, args.config)
+    rows, cfg_hash = score_crowd_dataset(args.events, args.config, args.hop)
     out_path = args.out if args.out is not None else Path("outputs") / "scores" / f"crowd_umn_{cfg_hash}.csv"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", newline="", encoding="utf-8") as fh:

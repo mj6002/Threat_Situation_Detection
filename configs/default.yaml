@@ -53,3 +53,6 @@ crowd:
   # Evaluation & labelling defaults (PROVISIONAL)
   label_min_overlap_fraction: 0.5  # minimum overlap fraction with abnormal interval to label a segment abnormal
   eval_threshold: 0.5              # PROVISIONAL: default score threshold for crowd segment evaluation
+  eval_hop_s: 0.5                  # sliding-window hop in seconds for evaluation (0 = non-overlapping)
+  eval_truncated_clips:            # clips truncated near onset (allowed < 3 abnormal segments with warning)
+    - umn_s3_q11.avi

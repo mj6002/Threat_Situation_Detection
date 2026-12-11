@@ -16,7 +16,7 @@ if str(_SRC_DIR) not in sys.path:
 
 from threat_detection.alerts.temporal import PersistenceAlerter
 from threat_detection.detectors.crowd import CrowdDetector
-from threat_detection.io.video import iter_segments
+from threat_detection.detectors.crowd_eval_utils import iter_sliding_segments
 from threat_detection.pipeline import ThreatPipeline
 
 CSV_COLUMNS = [
@@ -41,6 +41,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to YAML config file (default: configs/default.yaml)",
     )
     parser.add_argument(
+        "--hop",
+        type=float,
+        default=None,
+        help="Sliding-window hop in seconds (default: crowd.eval_hop_s; 0 = non-overlapping)",
+    )
+    parser.add_argument(
+        "--crowd-override-yaml",
+        type=Path,
+        default=None,
+        help="Optional YAML file (e.g. crowd_tuning_suggestion.yaml) applied in memory without editing config",
+    )
+    parser.add_argument(
         "--out-csv",
         type=Path,
         default=None,
@@ -57,11 +69,20 @@ def main(argv: list[str] | None = None) -> int:
     with args.config.open("r", encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh) or {}
 
+    crowd_cfg = dict(cfg["crowd"])
+    if args.crowd_override_yaml is not None:
+        with args.crowd_override_yaml.open("r", encoding="utf-8") as fh:
+            ov = yaml.safe_load(fh) or {}
+        section = ov.get("suggested_crowd", ov.get("crowd", ov))
+        if isinstance(section, dict):
+            crowd_cfg.update(section)
+
     sampling_cfg = cfg["sampling"]
     fusion_cfg = cfg["fusion"]
     alerts_cfg = cfg["alerts"]
+    hop = float(args.hop) if args.hop is not None else float(crowd_cfg.get("eval_hop_s", 0.5))
 
-    crowd_detector = CrowdDetector(cfg["crowd"])
+    crowd_detector = CrowdDetector(crowd_cfg)
     crowd_detector.reset()
     alerter = PersistenceAlerter(
         threshold=float(alerts_cfg["threshold"]),
@@ -80,10 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     first_alert_time: float | None = None
     alert_count = 0
 
-    for segment in iter_segments(
+    for segment in iter_sliding_segments(
         str(args.video),
         every_seconds=float(sampling_cfg["every_seconds"]),
         frames_per_segment=int(sampling_cfg["frames_per_segment"]),
+        hop_seconds=hop,
     ):
         result = pipeline.process_segment(segment)
         crowd_out = result.outputs[0]
@@ -123,4 +145,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
