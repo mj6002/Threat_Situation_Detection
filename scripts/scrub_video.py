@@ -15,7 +15,7 @@ _SRC_DIR = _REPO_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from threat_detection.detectors.crowd_eval_utils import load_events_csv
+from threat_detection.detectors.crowd_eval_utils import load_csv_dicts, load_events_csv
 
 
 def _resolve_clip_path(clip_path: Path) -> Path:
@@ -106,6 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("data/labels/umn_events.csv"),
         help="Events CSV used with --all (default: data/labels/umn_events.csv)",
     )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Manifest CSV (e.g. data/manifests/ucf_crime_manifest.csv) to generate contact sheets for readable clips",
+    )
     parser.add_argument("--step-seconds", type=float, default=0.5, help="Thumbnail interval in seconds (default: 0.5)")
     parser.add_argument("--cols", type=int, default=5, help="Columns in contact sheet (default: 5)")
     parser.add_argument(
@@ -129,33 +135,56 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _scrub_clip_list(
+    clip_paths: list[Path],
+    out_dir: Path,
+    step_seconds: float,
+    cols: int,
+    max_per_sheet: int,
+) -> int:
+    for clip_path in clip_paths:
+        out_path = out_dir / f"{clip_path.stem}.png"
+        try:
+            count, pages = save_contact_sheet(
+                clip_path,
+                out_path,
+                step_seconds=step_seconds,
+                cols=cols,
+                max_per_sheet=max_per_sheet,
+            )
+        except OSError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        print(f"clip={clip_path.name} | thumbnails={count} | pages={[str(p) for p in pages]}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Build contact sheet PNGs for manual event onset scrubbing."""
     args = build_parser().parse_args(argv)
-    if not args.all and args.video is None:
-        raise ValueError("Provide either --video PATH or --all")
+    if not args.all and args.video is None and args.manifest is None:
+        raise ValueError("Provide either --video PATH, --all, or --manifest PATH")
+
+    if args.manifest is not None:
+        rows = load_csv_dicts(args.manifest)
+        clip_paths = [
+            Path(str(row["path"]).strip())
+            for row in rows
+            if str(row.get("path", "")).strip()
+            and str(row.get("readable", "true")).strip().lower() not in {"false", "0", "no"}
+        ]
+        if not clip_paths:
+            print(f"No readable clips found in {args.manifest}", file=sys.stderr)
+            return 1
+        return _scrub_clip_list(clip_paths, args.out_dir, args.step_seconds, args.cols, args.max_per_sheet)
 
     if args.all:
         events = load_events_csv(args.events)
         if not events:
             print(f"No clips found in {args.events}", file=sys.stderr)
             return 1
-        for ev in events:
-            clip_path = Path(str(ev["clip_path"]))
-            out_path = args.out_dir / f"{clip_path.stem}.png"
-            try:
-                count, pages = save_contact_sheet(
-                    clip_path,
-                    out_path,
-                    step_seconds=args.step_seconds,
-                    cols=args.cols,
-                    max_per_sheet=args.max_per_sheet,
-                )
-            except OSError as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-                return 1
-            print(f"clip={clip_path.name} | thumbnails={count} | pages={[str(p) for p in pages]}")
-        return 0
+        clip_paths = [Path(str(ev["clip_path"])) for ev in events]
+        return _scrub_clip_list(clip_paths, args.out_dir, args.step_seconds, args.cols, args.max_per_sheet)
 
     out_path = args.out if args.out is not None else args.out_dir / f"{args.video.stem}.png"
     count, pages = save_contact_sheet(

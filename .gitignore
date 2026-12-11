@@ -12,6 +12,7 @@ data/raw/
 data/processed/
 data/staged/
 !data/README.md
+!data/manifests/
 outputs/
 
 # Videos, model weights, and databases

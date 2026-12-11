@@ -33,6 +33,23 @@ Panic onsets were proposed automatically (person-level evidence, not optical flo
 | `umn_s3_q10.avi` | `19.6` |
 | `umn_s3_q11.avi` | `24.9` |
 
+## UCF-Crime (Team Drive)
+
+- **Source**: Team Google Drive copy of the official UCF-Crime release (`https://drive.google.com/drive/folders/1bwrKtO3TBWKU49LyjUrPwhiylzleN9e5`), fetched into `data/raw/ucf_crime/<Class>/` via `scripts/fetch_drive_data.py` and indexed in [data/manifests/ucf_crime_manifest.csv](file:///d:/pwskills/project/CV-minor-project/data/manifests/ucf_crime_manifest.csv).
+- **Licence / terms**: `TODO: I will fill in the exact terms`
+- **Temporal annotations**: Official temporal annotations exist **only for the TEST videos** in the UCF-Crime release; training videos carry video-level labels only. Clip event intervals for local samples should be recorded manually in `data/labels/ucf_events.csv` (see [data/labels/ucf_events.template.csv](file:///d:/pwskills/project/CV-minor-project/data/labels/ucf_events.template.csv) and `scripts/scrub_video.py --manifest`).
+- **Scope**:
+  - `Fighting`, `Assault`, and `Abuse` = **violence positives**
+  - `RoadAccidents` = **out of scope** for violence detection; used only as an out-of-domain / negative-check benchmark for the crowd and risk-pattern detectors
+
+## Normal footage: MISSING
+
+The team Drive folder currently contains anomaly classes only and has **no Normal (non-violent) videos**, which are required to measure false alarms per hour (`FA/hr`) cleanly and to train/calibrate the violence detector. Pick one of the following sources and place clips under `data/raw/normal/`:
+
+1. **UCF-Crime `Normal_Videos`** from the official release (e.g., ask teammate Manan to upload 10–20 normal clips to the shared Drive).
+2. **RLVS (Real Life Violence Situations)** `NonViolence` clips (downloaded manually by the user after accepting Kaggle terms).
+3. **Our own permitted recordings** of ordinary scenes (corridor / campus walking), filmed only with explicit participant consent.
+
 ## Licence checklist (do this before using each dataset)
 
 - [ ] Access conditions and licence read; academic use allowed
