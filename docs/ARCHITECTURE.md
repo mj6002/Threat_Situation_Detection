@@ -26,3 +26,21 @@ Detector.predict(segment) -> DetectorOutput
 When you make a decision that the other person needs to know (threshold, model choice, dataset split), add a dated line below.
 
 - (empty)
+
+## Proposed Alert Log Schema (PENDING AGREEMENT WITH A)
+
+Every confirmed or threshold-triggered event written to `outputs/alerts.db` (SQLite, WAL mode) or `outputs/alerts.csv` uses the schema below (`PENDING AGREEMENT WITH A`):
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `INTEGER PRIMARY KEY` | Auto-incremented alert identifier |
+| `created_at` | `TEXT` | UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
+| `source` | `TEXT` | Video path, uploaded clip name, or webcam identifier |
+| `segment_start` | `REAL` | Segment start timestamp in seconds |
+| `segment_end` | `REAL` | Segment end timestamp in seconds |
+| `detector` | `TEXT` | Contract detector key (`"crowd"`, `"harassment_risk"`, `"violence"`) |
+| `score` | `REAL` | Detector score in `[0, 1]` |
+| `confidence` | `REAL` | Detector confidence in `[0, 1]` |
+| `fused_score` | `REAL` | Fused threat score in `[0, 1]` from `pipeline.py` |
+| `status` | `TEXT` | One of `new \| confirmed \| false_alarm \| dismissed` |
+| `reviewer_note` | `TEXT` | Optional human reviewer note |

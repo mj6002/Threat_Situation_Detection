@@ -14,3 +14,91 @@ alerts:
   threshold: 0.6
   min_consecutive: 3
   cooldown_seconds: 30
+
+crowd:
+  max_width: 320               # resize frames so width <= max_width (px), preserving aspect ratio
+  min_speed_px_s: 5.0          # PROVISIONAL: minimum speed (px/s) after dt normalisation to count a pixel as moving
+  pyr_scale: 0.5               # Farneback image scale (< 1) to build pyramids for each level
+  levels: 3                    # Farneback number of pyramid layers
+  winsize: 15                  # Farneback averaging window size (px)
+  iterations: 3                # Farneback iterations per pyramid level
+  poly_n: 5                    # Farneback pixel neighborhood size for polynomial expansion
+  poly_sigma: 1.2              # Farneback Gaussian std dev for polynomial expansion smoothing
+
+  # Feature extraction (PROVISIONAL: pending UMN / Violent Flows tuning)
+  divergence_blur_ksize: 5     # PROVISIONAL: odd Gaussian kernel size (px) to smooth u, v before np.gradient
+  divergence_scale: 4.0        # PROVISIONAL: scale factor mapping positive mean divergence (1/s) into [0, 1]
+  entropy_bins: 12             # number of angle bins for magnitude-weighted directional Shannon entropy
+
+  # Rolling baseline (per video, PROVISIONAL)
+  baseline_window: 20          # PROVISIONAL: max segments kept in rolling baseline speed deque
+  warmup_segments: 4           # PROVISIONAL: minimum baseline segments before detector is warmed up
+  baseline_update_max_score: 0.5  # PROVISIONAL: only update baseline when segment score is below this
+  baseline_min_std: 2.0        # PROVISIONAL: std floor (px/s) preventing z-score blow-up on static scenes
+  energy_baseline_min_std: 1.0 # PROVISIONAL: std floor (intensity/s) for motion_energy_rise z-score
+  speed_rise_clip: 5.0         # PROVISIONAL: symmetric z-score clip [-clip, +clip] for speed_rise
+
+  # Score logistic weights (PROVISIONAL: to be tuned in Phase 3)
+  score_bias: -3.0             # PROVISIONAL: logistic bias before sigmoid
+  w_rise: 0.7                  # PROVISIONAL: weight on max(speed_rise, 0)
+  w_div: 2.0                   # PROVISIONAL: weight on scaled positive flow divergence
+  w_ent: 1.0                   # PROVISIONAL: weight on normalised directional entropy
+  w_abs: 2.0                   # PROVISIONAL: weight on absolute speed term min(speed / abs_speed_ref, 1)
+  abs_speed_ref: 80.0          # PROVISIONAL: reference crowd panic speed (px/s) at max_width=320
+
+  # Confidence weights (PROVISIONAL)
+  confidence_warmup_factor: 0.3    # PROVISIONAL: confidence multiplier while baseline is not warmed up
+  confidence_min_coverage: 0.4     # PROVISIONAL: minimum coverage factor when moving_fraction is 0
+  confidence_coverage_ref: 0.05    # PROVISIONAL: moving_fraction at which coverage factor reaches 1.0
+
+  # Evaluation & labelling defaults (PROVISIONAL)
+  label_min_overlap_fraction: 0.5  # minimum overlap fraction with abnormal interval to label a segment abnormal
+  eval_threshold: 0.5              # PROVISIONAL: default score threshold for crowd segment evaluation
+  eval_hop_s: 0.5                  # sliding-window hop in seconds for evaluation (0 = non-overlapping)
+  eval_truncated_clips:            # clips truncated near onset (allowed < 3 abnormal segments with warning)
+    - umn_s3_q11.avi
+
+harassment_risk:
+  anchor: center                   # box point used for geometry ("center" or "bottom_center")
+  smooth_window: 3                 # moving-average window (observations) for track trajectory smoothing
+  match_tol_s: 0.08                # max timestamp delta (s) when pairing track observations across IDs
+  min_track_points: 3              # minimum valid points for a track to participate in geometric rules
+  rule_fire_threshold: 0.4         # minimum rule score r_i in [0, 1] recorded in meta["rules_fired"]
+
+  # Rule 1: rapid approach (relative closing speed + small final separation, normalised by box height H)
+  approach_window_steps: 5         # rolling step window used to compute sustained closing rate
+  approach_min_closing_speed: 0.35 # closing speed (H/s) where rapid-approach score begins rising
+  approach_high_closing_speed: 0.90 # closing speed (H/s) where speed factor saturates at 1.0
+  approach_close_dist_h: 0.55      # final distance (H) where proximity factor saturates at 1.0
+  approach_max_final_dist_h: 1.35  # final distance (H) above which rapid-approach score decays to 0.0
+
+  # Rule 2: surrounding geometry (count within radius H + angular coverage in degrees)
+  surround_radius_h: 1.85          # search radius (in box heights H) around the candidate person
+  surround_min_count: 3            # minimum neighbouring people within radius to trigger surrounding check
+  surround_min_coverage_deg: 195.0 # minimum angular span (deg, >180 to reject walking lines)
+  surround_full_coverage_deg: 245.0 # angular span (deg) where coverage score saturates at 1.0
+  surround_min_frames: 4           # minimum matched timestamps showing surrounding geometry
+
+  # Rule 3: retreat-and-follow (X moves away from Y while Y moves toward X along their axis)
+  follow_min_speed_h_s: 0.25       # minimum axial speed (H/s) for both retreating and following tracks
+  follow_min_cos: 0.75             # minimum cosine alignment with the pair separation vector (rejects abreast walking)
+  follow_max_dist_h: 6.0           # maximum separation (H) considered for retreat-and-follow
+  follow_min_consecutive: 6        # minimum consecutive matched steps (e.g. 6 steps = 0.6 s at 10 fps)
+  follow_full_consecutive: 15      # consecutive steps where follow persistence saturates at 1.0
+
+  # Noisy-OR fusion weights: 1 - prod(1 - w_i * r_i)
+  w_approach: 0.90                 # noisy-OR weight for Rule 1 (rapid approach)
+  w_surrounding: 0.95              # noisy-OR weight for Rule 2 (surrounding geometry)
+  w_follow: 0.90                   # noisy-OR weight for Rule 3 (retreat and follow)
+
+  # Confidence model
+  conf_ref_steps: 15               # usable matched/track steps for full length confidence (1.5 s at 10 fps)
+  conf_min_track_steps_for_id: 5   # tracks shorter than this reduce ID-stability confidence
+  conf_single_track_cap: 0.5       # confidence cap when fewer than 2 valid tracks exist
+
+app:
+  db_path: outputs/alerts.db       # SQLite alert store path (WAL mode)
+  csv_path: outputs/alerts.csv     # CSV fallback alert store path
+  demo_out_dir: outputs/demo       # output directory for annotated demo videos and CSVs
+  tracks_dir: data/processed/tracks        # optional exported track JSON folder
+  violence_model_path: models/violence_lr.joblib  # optional trained violence classifier path

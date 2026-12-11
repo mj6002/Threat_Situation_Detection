@@ -1,0 +1,4 @@
+video_path,class,event_start_s,event_end_s,source
+# data/raw/ucf_crime/Fighting/Fighting023_x264.mp4,Fighting,12.5,24.0,team_drive
+# data/raw/ucf_crime/Abuse/Abuse005_x264.mp4,Abuse,5.0,15.0,team_drive
+

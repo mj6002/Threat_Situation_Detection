@@ -1,0 +1,32 @@
+# Virtual environments
+.venv/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Local datasets and generated outputs (keep data/README.md tracked)
+data/raw/
+data/processed/
+data/staged/
+!data/README.md
+!data/manifests/
+outputs/
+
+# Videos, model weights, and databases
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.pt
+*.pth
+*.onnx
+*.db
+*.sqlite
+
+# Environment and OS files
+.env
+.DS_Store
+Thumbs.db
