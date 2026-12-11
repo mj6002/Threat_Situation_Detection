@@ -13,13 +13,18 @@ data/processed/
 data/staged/
 !data/README.md
 !data/manifests/
+!data/splits/
+!data/labels/
 outputs/
 
-# Videos, model weights, and databases
+# Videos, features, UCA files, model weights, and databases
 *.mp4
 *.avi
 *.mov
 *.mkv
+*.npy
+*.uca
+*UCA*
 *.pt
 *.pth
 *.onnx
