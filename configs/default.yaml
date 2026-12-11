@@ -57,3 +57,41 @@ crowd:
   eval_hop_s: 0.5                  # sliding-window hop in seconds for evaluation (0 = non-overlapping)
   eval_truncated_clips:            # clips truncated near onset (allowed < 3 abnormal segments with warning)
     - umn_s3_q11.avi
+
+harassment_risk:
+  anchor: center                   # box point used for geometry ("center" or "bottom_center")
+  smooth_window: 3                 # moving-average window (observations) for track trajectory smoothing
+  match_tol_s: 0.08                # max timestamp delta (s) when pairing track observations across IDs
+  min_track_points: 3              # minimum valid points for a track to participate in geometric rules
+  rule_fire_threshold: 0.4         # minimum rule score r_i in [0, 1] recorded in meta["rules_fired"]
+
+  # Rule 1: rapid approach (relative closing speed + small final separation, normalised by box height H)
+  approach_window_steps: 5         # rolling step window used to compute sustained closing rate
+  approach_min_closing_speed: 0.35 # closing speed (H/s) where rapid-approach score begins rising
+  approach_high_closing_speed: 0.90 # closing speed (H/s) where speed factor saturates at 1.0
+  approach_close_dist_h: 0.55      # final distance (H) where proximity factor saturates at 1.0
+  approach_max_final_dist_h: 1.35  # final distance (H) above which rapid-approach score decays to 0.0
+
+  # Rule 2: surrounding geometry (count within radius H + angular coverage in degrees)
+  surround_radius_h: 1.85          # search radius (in box heights H) around the candidate person
+  surround_min_count: 3            # minimum neighbouring people within radius to trigger surrounding check
+  surround_min_coverage_deg: 195.0 # minimum angular span (deg, >180 to reject walking lines)
+  surround_full_coverage_deg: 245.0 # angular span (deg) where coverage score saturates at 1.0
+  surround_min_frames: 4           # minimum matched timestamps showing surrounding geometry
+
+  # Rule 3: retreat-and-follow (X moves away from Y while Y moves toward X along their axis)
+  follow_min_speed_h_s: 0.25       # minimum axial speed (H/s) for both retreating and following tracks
+  follow_min_cos: 0.75             # minimum cosine alignment with the pair separation vector (rejects abreast walking)
+  follow_max_dist_h: 6.0           # maximum separation (H) considered for retreat-and-follow
+  follow_min_consecutive: 6        # minimum consecutive matched steps (e.g. 6 steps = 0.6 s at 10 fps)
+  follow_full_consecutive: 15      # consecutive steps where follow persistence saturates at 1.0
+
+  # Noisy-OR fusion weights: 1 - prod(1 - w_i * r_i)
+  w_approach: 0.90                 # noisy-OR weight for Rule 1 (rapid approach)
+  w_surrounding: 0.95              # noisy-OR weight for Rule 2 (surrounding geometry)
+  w_follow: 0.90                   # noisy-OR weight for Rule 3 (retreat and follow)
+
+  # Confidence model
+  conf_ref_steps: 15               # usable matched/track steps for full length confidence (1.5 s at 10 fps)
+  conf_min_track_steps_for_id: 5   # tracks shorter than this reduce ID-stability confidence
+  conf_single_track_cap: 0.5       # confidence cap when fewer than 2 valid tracks exist
