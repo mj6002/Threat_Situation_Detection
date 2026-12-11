@@ -93,6 +93,7 @@ def run_ucf_inference(
     cooldown_seconds: float = 15.0,
     out_dir: Path = Path("outputs/ucf_demo"),
     device: str = "auto",
+    db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run `UCFThreatDetector` + `ThreatPipeline` + `PersistenceAlerter` and write timeline CSV + summary."""
     if detector is None:
@@ -116,6 +117,12 @@ def run_ucf_inference(
     csv_path = out_dir / f"{source_path.stem}_timeline.csv"
     summary_path = out_dir / f"{source_path.stem}_summary.json"
 
+    store = None
+    if db_path is not None:
+        from app.alert_store import SQLiteAlertStore
+
+        store = SQLiteAlertStore(db_path)
+
     rows: list[dict[str, Any]] = []
     alerts: list[dict[str, Any]] = []
     for win_idx, seg in enumerate(segments):
@@ -134,6 +141,18 @@ def run_ucf_inference(
         rows.append(row)
         if res.alert:
             alerts.append(row)
+            if store is not None:
+                store.add_alert(
+                    source=source_path.name,
+                    segment_start=seg.start,
+                    segment_end=seg.end,
+                    detector=out.name,
+                    score=out.score,
+                    confidence=out.confidence,
+                    fused_score=res.fused.score,
+                    status="new",
+                    reviewer_note=f"predicted_class={out.meta['predicted_class']}",
+                )
 
     with csv_path.open("w", encoding="utf-8", newline="") as fh:
         fieldnames = [
@@ -169,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-consecutive", type=int, default=2)
     parser.add_argument("--cooldown-seconds", type=float, default=15.0)
     parser.add_argument("--out-dir", type=Path, default=Path("outputs/ucf_demo"))
+    parser.add_argument("--db", type=Path, default=None, help="Optional SQLite alerts DB (e.g. outputs/alerts.db).")
     parser.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     args = parser.parse_args(argv)
 
@@ -180,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         cooldown_seconds=args.cooldown_seconds,
         out_dir=args.out_dir,
         device=args.device,
+        db_path=args.db,
     )
     print(json.dumps(summary, indent=2))
     return 0
