@@ -36,6 +36,19 @@ pytest
 
 `pytest` should pass on a fresh clone. If it does not, tell the other person before doing anything else.
 
+## Sentinel Vision Dashboard (Windows Quick Start)
+
+Launch the interactive Streamlit monitoring console from PowerShell:
+
+```powershell
+cd D:\pwskills\project\CV-minor-project
+.venv\Scripts\activate
+pip install -r requirements.txt -r requirements-dev.txt
+streamlit run app.py
+```
+
+Open `http://localhost:8501` in your browser. Use **Overview**, **Live Monitoring**, **Detection Modules**, **Alert Centre**, **Analytics**, **How It Works**, and **About Project** in the left navigation rail.
+
 ## Repo map
 
 | Path | What lives there |

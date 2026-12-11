@@ -7,13 +7,16 @@ Multipage Streamlit review console for monitoring video feeds, inspecting alerts
 From the repository root with `.venv` active (Windows PowerShell):
 
 ```powershell
-.venv\Scripts\streamlit.exe run app/dashboard.py
+.venv\Scripts\activate
+streamlit run app.py
 ```
+
+*(Legacy multipage console remains available at `.venv\Scripts\streamlit.exe run app/dashboard.py`.)*
 
 If port `8501` is busy:
 
 ```powershell
-.venv\Scripts\streamlit.exe run app/dashboard.py --server.port 8502
+streamlit run app.py --server.port 8502
 ```
 
 Open `http://localhost:8501` in your browser.
