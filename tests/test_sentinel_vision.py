@@ -206,3 +206,47 @@ def test_all_seven_pages_render_empty_and_populated(tmp_path: Path) -> None:
     samples = list_local_sample_videos(repo_root)
     assert isinstance(samples, list)
 
+
+def test_live_monitoring_plotly_multiple_calls_no_duplicate_id() -> None:
+    """Calling _render_timeline_plotly multiple times inside AppTest raises no duplicate ID error."""
+    from streamlit.testing.v1 import AppTest
+
+    repo_root = Path(__file__).resolve().parents[1].as_posix()
+    script = f"""
+import sys
+sys.path.insert(0, {repo_root!r})
+from ui.pages.live_monitoring import _render_timeline_plotly
+rows = [
+    {{"end": 2.5, "crowd_score": 0.1, "fused_score": 0.1, "alert": False}},
+    {{"end": 3.0, "crowd_score": 0.2, "fused_score": 0.2, "alert": False}},
+]
+_render_timeline_plotly(rows, 0.6, chart_key="lm_timeline_live_2")
+_render_timeline_plotly(rows, 0.6, chart_key="lm_timeline_done_2")
+"""
+    at = AppTest.from_string(script, default_timeout=20)
+    at.run()
+    assert not at.exception
+
+
+def test_streamlit_apptest_live_monitoring_navigation() -> None:
+    """Smoke-run Sentinel Vision with Streamlit AppTest across all navigation pages."""
+    from streamlit.testing.v1 import AppTest
+
+    app_file = Path(__file__).resolve().parents[1] / "app.py"
+    at = AppTest.from_file(app_file, default_timeout=20)
+    at.run()
+    assert not at.exception
+    for page_key in (
+        "Live Monitoring",
+        "Detection Modules",
+        "Alert Centre",
+        "Analytics",
+        "How It Works",
+        "About Project",
+        "Overview",
+    ):
+        at.button(key=f"nav_{page_key}").click().run()
+        assert not at.exception
+
+
+

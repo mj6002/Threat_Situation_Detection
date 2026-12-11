@@ -134,7 +134,11 @@ def _render_stage_checklist(
     return "".join(lines)
 
 
-def _render_timeline_plotly(rows: list[dict[str, Any]], threshold: float) -> None:
+def _render_timeline_plotly(
+    rows: list[dict[str, Any]],
+    threshold: float,
+    chart_key: str = "lm_timeline_default",
+) -> None:
     if not rows:
         render_empty_state(
             "Processing timeline empty",
@@ -192,7 +196,7 @@ def _render_timeline_plotly(rows: list[dict[str, Any]], threshold: float) -> Non
         xaxis={"gridcolor": "#1E293B", "title": "Video Timestamp (s)"},
         legend={"orientation": "h", "y": 1.12, "x": 0},
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, key=chart_key)
 
 
 def _render_right_status_panel(
@@ -441,7 +445,7 @@ def render_live_monitoring_page(
 
         with timeline_ph.container():
             st.markdown("#### Risk Score Timeline")
-            _render_timeline_plotly(rows, alert_th)
+            _render_timeline_plotly(rows, alert_th, chart_key=f"lm_timeline_static_{len(rows)}")
 
         stages_ph.markdown(
             _render_stage_checklist(
@@ -576,7 +580,7 @@ def render_live_monitoring_page(
             if seg_idx % 2 == 0 or result.alert or seg_idx == start_idx:
                 with timeline_ph.container():
                     st.markdown("#### Risk Score Timeline")
-                    _render_timeline_plotly(rows, alert_th)
+                    _render_timeline_plotly(rows, alert_th, chart_key=f"lm_timeline_live_{seg_idx}")
                 with status_panel_ph.container():
                     _render_right_status_panel(
                         statuses=statuses_display,
@@ -611,7 +615,7 @@ def render_live_monitoring_page(
         progress_ph.progress(1.0, text=f"Completed {len(rows)} segments in {elapsed_s:.2f}s")
         with timeline_ph.container():
             st.markdown("#### Risk Score Timeline")
-            _render_timeline_plotly(rows, alert_th)
+            _render_timeline_plotly(rows, alert_th, chart_key=f"lm_timeline_done_{len(rows)}")
         with status_panel_ph.container():
             _render_right_status_panel(
                 statuses=statuses_display,

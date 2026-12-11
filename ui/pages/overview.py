@@ -59,7 +59,7 @@ def _render_activity_timeline(alerts: list[dict[str, Any]]) -> None:
         yaxis={"range": [0, 1.05], "gridcolor": "#1E293B", "title": "Risk Score"},
         xaxis={"gridcolor": "#1E293B", "title": "Logged Time (UTC)"},
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, key="overview_activity_timeline")
 
 
 def render_overview_page(

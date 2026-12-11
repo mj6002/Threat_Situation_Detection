@@ -87,7 +87,7 @@ def render_analytics_page(
                 )
             )
             _dark_plotly_layout(fig_cat, "1. Alerts by Category")
-            st.plotly_chart(fig_cat, use_container_width=True)
+            st.plotly_chart(fig_cat, use_container_width=True, key="analytics_category_bar")
 
         with c2:
             scores = [float(a["fused_score"]) for a in alerts]
@@ -102,7 +102,7 @@ def render_analytics_page(
             _dark_plotly_layout(fig_hist, "2. Risk Score Distribution")
             fig_hist.update_xaxes(range=[0, 1.0], title="Fused Risk Score")
             fig_hist.update_yaxes(title="Count")
-            st.plotly_chart(fig_hist, use_container_width=True)
+            st.plotly_chart(fig_hist, use_container_width=True, key="analytics_score_hist")
 
         # Chart 3: Detection activity over time
         ordered = list(reversed(alerts))
@@ -119,7 +119,7 @@ def render_analytics_page(
         )
         _dark_plotly_layout(fig_time, "3. Detection Activity Over Time", height=290)
         fig_time.update_yaxes(range=[0, 1.05], title="Fused Score")
-        st.plotly_chart(fig_time, use_container_width=True)
+        st.plotly_chart(fig_time, use_container_width=True, key="analytics_activity_time")
 
     # Charts 4 & 5 from genuine held-out UMN LOSO evaluation data
     st.markdown("---")
@@ -151,7 +151,7 @@ def render_analytics_page(
                 _dark_plotly_layout(fig_perf, "4. Detector Performance (Mean Held-Out UMN LOSO)")
                 fig_perf.update_layout(barmode="group")
                 fig_perf.update_yaxes(range=[0, 1.0])
-                st.plotly_chart(fig_perf, use_container_width=True)
+                st.plotly_chart(fig_perf, use_container_width=True, key="analytics_detector_perf")
 
             with e2:
                 fig_fa = go.Figure(
@@ -164,7 +164,7 @@ def render_analytics_page(
                 )
                 _dark_plotly_layout(fig_fa, "5. False Alarms per Hour (Normal Portions)")
                 fig_fa.update_yaxes(title="False Alarms / Hour")
-                st.plotly_chart(fig_fa, use_container_width=True)
+                st.plotly_chart(fig_fa, use_container_width=True, key="analytics_fa_hr")
         else:
             render_empty_state("Evaluation schema empty", "No model summaries found inside crowd_v2_eval.json.")
     else:
