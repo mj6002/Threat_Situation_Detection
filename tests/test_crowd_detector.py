@@ -9,8 +9,16 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
-from threat_detection.detectors.crowd import CrowdDetector
+from threat_detection.detectors.crowd import (
+    CROWD_FEATURE_NAMES,
+    CrowdDetector,
+    calibrate_bias,
+    compute_crowd_score,
+    load_crowd_config,
+)
+from threat_detection.detectors.crowd_eval_utils import rescore_rows_with_config
 from threat_detection.types import DetectorOutput, Segment
 
 EXPECTED_META_KEYS = {
@@ -18,11 +26,15 @@ EXPECTED_META_KEYS = {
     "speed_rise",
     "divergence",
     "direction_entropy",
+    "motion_energy",
+    "motion_energy_rise",
     "moving_fraction",
     "valid_pairs",
     "warmed_up",
     "baseline_mean",
     "baseline_std",
+    "energy_baseline_mean",
+    "energy_baseline_std",
     "contributions",
 }
 
@@ -235,3 +247,84 @@ def test_run_crowd_on_video_smoke(tmp_path: Path):
         assert 0.0 <= float(row["score"]) <= 1.0
         assert 0.0 <= float(row["confidence"]) <= 1.0
         assert "divergence" in row and "direction_entropy" in row
+
+
+def test_motion_energy_and_rise_on_synthetic_frames():
+    detector = CrowdDetector()
+    base = _make_textured_bgr(seed=71)
+    static_seg = Segment(frames=[base.copy() for _ in range(4)], timestamps=[0.0, 0.5, 1.0, 1.5])
+    for _ in range(4):
+        out_static = detector.predict(static_seg)
+        _assert_valid_output(out_static)
+    assert out_static.meta["motion_energy"] == pytest.approx(0.0, abs=1e-6)
+    assert out_static.meta["motion_energy_rise"] == pytest.approx(0.0, abs=1e-6)
+
+    # Large displacement where pixel intensities change strongly
+    moving_frames = [_shift_bgr(base, dx=25.0 * i, dy=15.0 * i) for i in range(4)]
+    out_move = detector.predict(Segment(frames=moving_frames, timestamps=[2.0, 2.5, 3.0, 3.5]))
+    _assert_valid_output(out_move)
+    assert out_move.meta["motion_energy"] > 10.0
+    assert out_move.meta["motion_energy_rise"] > 1.0
+
+    detector.reset()
+    out_after_reset = detector.predict(static_seg)
+    assert out_after_reset.meta["energy_baseline_mean"] == 0.0
+
+
+def test_calibration_maths_aligns_operating_threshold_to_06():
+    for op_t in (0.35, 0.55, 0.80):
+        raw_bias = -1.2
+        cal_bias, shift = calibrate_bias(raw_bias, operating_threshold=op_t, target_threshold=0.6)
+        for linear_x in np.linspace(-5.0, 5.0, 200):
+            p_raw = 1.0 / (1.0 + math.exp(-(raw_bias + linear_x)))
+            p_cal = 1.0 / (1.0 + math.exp(-(cal_bias + linear_x)))
+            # Exclude tiny boundary epsilon around op_t
+            if abs(p_raw - op_t) > 1e-4:
+                assert (p_cal >= 0.6) == (p_raw >= op_t)
+        assert math.isfinite(shift)
+
+
+def test_lr_model_detector_and_rescore_match_identically():
+    cfg = load_crowd_config()
+    cfg["model"] = {
+        "enabled": True,
+        "feature_names": list(CROWD_FEATURE_NAMES),
+        "means": [10.0, 0.1, 0.05, 0.7, 15.0, 0.2],
+        "stds": [2.0, 0.5, 0.05, 0.1, 5.0, 0.8],
+        "weights": [0.4, 0.3, 0.5, -0.2, 0.3, 0.2],
+        "bias": -0.3,
+    }
+    det = CrowdDetector(cfg)
+    base = _make_textured_bgr(seed=88)
+
+    cached = []
+    det_scores = []
+    for idx in range(5):
+        shift = 0.0 if idx < 3 else 12.0
+        frames = [_shift_bgr(base, dx=shift * i) for i in range(4)]
+        out = det.predict(Segment(frames=frames, timestamps=[0.0, 0.5, 1.0, 1.5]))
+        det_scores.append(out.score)
+
+        direct, _ = compute_crowd_score(
+            speed=out.meta["speed"],
+            speed_rise=out.meta["speed_rise"],
+            divergence=out.meta["divergence"],
+            direction_entropy=out.meta["direction_entropy"],
+            config=cfg,
+            motion_energy=out.meta["motion_energy"],
+            motion_energy_rise=out.meta["motion_energy_rise"],
+        )
+        assert out.score == pytest.approx(direct, abs=1e-12)
+        cached.append(
+            {
+                "clip_path": "synthetic",
+                "seg_idx": idx,
+                "valid_pairs": out.meta["valid_pairs"],
+                "speed": out.meta["speed"],
+                "divergence": out.meta["divergence"],
+                "direction_entropy": out.meta["direction_entropy"],
+                "motion_energy": out.meta["motion_energy"],
+            }
+        )
+
+    assert rescore_rows_with_config(cached, cfg) == pytest.approx(det_scores, abs=1e-12)

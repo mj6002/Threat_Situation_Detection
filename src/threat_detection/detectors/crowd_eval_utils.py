@@ -453,12 +453,14 @@ def rescore_rows_with_config(
     scores = [0.0] * len(rows)
     window = max(1, int(candidate_cfg["baseline_window"]))
     std_floor = float(candidate_cfg["baseline_min_std"])
+    energy_std_floor = float(candidate_cfg.get("energy_baseline_min_std", 1.0))
     rise_clip = float(candidate_cfg["speed_rise_clip"])
     update_max = float(candidate_cfg["baseline_update_max_score"])
 
     for items in by_clip.values():
         items.sort(key=lambda pair: int(pair[0]) if "seg_idx" not in pair[1] else int(pair[1]["seg_idx"]))
         baseline: deque[float] = deque(maxlen=window)
+        energy_baseline: deque[float] = deque(maxlen=window)
         for orig_idx, row in items:
             valid_pairs = int(row.get("valid_pairs", 1))
             if valid_pairs < 1:
@@ -467,6 +469,7 @@ def rescore_rows_with_config(
             speed = float(row["speed"])
             div = float(row["divergence"])
             ent = float(row["direction_entropy"])
+            energy = float(row.get("motion_energy", 0.0))
 
             if baseline:
                 arr = np.asarray(baseline, dtype=np.float64)
@@ -476,6 +479,14 @@ def rescore_rows_with_config(
                 b_mean = 0.0
                 b_std = 0.0
 
+            if energy_baseline:
+                earr = np.asarray(energy_baseline, dtype=np.float64)
+                e_mean = float(np.mean(earr))
+                e_std = float(np.std(earr))
+            else:
+                e_mean = 0.0
+                e_std = 0.0
+
             speed_rise = compute_speed_rise(
                 speed=speed,
                 baseline_mean=b_mean,
@@ -484,16 +495,27 @@ def rescore_rows_with_config(
                 std_floor=std_floor,
                 rise_clip=rise_clip,
             )
+            motion_energy_rise = compute_speed_rise(
+                speed=energy,
+                baseline_mean=e_mean,
+                baseline_std=e_std,
+                has_baseline=bool(energy_baseline),
+                std_floor=energy_std_floor,
+                rise_clip=rise_clip,
+            )
             score, _ = compute_crowd_score(
                 speed=speed,
                 speed_rise=speed_rise,
                 divergence=div,
                 direction_entropy=ent,
                 config=candidate_cfg,
+                motion_energy=energy,
+                motion_energy_rise=motion_energy_rise,
             )
             scores[orig_idx] = score
             if score < update_max:
                 baseline.append(speed)
+                energy_baseline.append(energy)
 
     return scores
 

@@ -35,6 +35,7 @@ crowd:
   warmup_segments: 4           # PROVISIONAL: minimum baseline segments before detector is warmed up
   baseline_update_max_score: 0.5  # PROVISIONAL: only update baseline when segment score is below this
   baseline_min_std: 2.0        # PROVISIONAL: std floor (px/s) preventing z-score blow-up on static scenes
+  energy_baseline_min_std: 1.0 # PROVISIONAL: std floor (intensity/s) for motion_energy_rise z-score
   speed_rise_clip: 5.0         # PROVISIONAL: symmetric z-score clip [-clip, +clip] for speed_rise
 
   # Score logistic weights (PROVISIONAL: to be tuned in Phase 3)

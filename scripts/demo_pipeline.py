@@ -73,9 +73,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.crowd_override_yaml is not None:
         with args.crowd_override_yaml.open("r", encoding="utf-8") as fh:
             ov = yaml.safe_load(fh) or {}
-        section = ov.get("suggested_crowd", ov.get("crowd", ov))
-        if isinstance(section, dict):
-            crowd_cfg.update(section)
+        if "crowd_model" in ov and isinstance(ov["crowd_model"], dict):
+            crowd_cfg["model"] = ov["crowd_model"]
+        else:
+            section = ov.get("suggested_crowd", ov.get("crowd", ov))
+            if isinstance(section, dict):
+                crowd_cfg.update(section)
 
     sampling_cfg = cfg["sampling"]
     fusion_cfg = cfg["fusion"]

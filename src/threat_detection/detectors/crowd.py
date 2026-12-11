@@ -17,6 +17,46 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "configs" / "default
 
 _FARNEBACK_KEYS = ("pyr_scale", "levels", "winsize", "iterations", "poly_n", "poly_sigma")
 
+CROWD_FEATURE_NAMES = (
+    "speed",
+    "speed_rise",
+    "divergence",
+    "direction_entropy",
+    "motion_energy",
+    "motion_energy_rise",
+)
+
+
+def motion_energy_stat(prev_gray: np.ndarray, curr_gray: np.ndarray, dt: float) -> float:
+    """Compute mean absolute grayscale frame difference per second (robust to large motion)."""
+    if prev_gray.size == 0 or curr_gray.size == 0 or prev_gray.shape != curr_gray.shape:
+        return 0.0
+    if not math.isfinite(dt) or dt <= 0.0:
+        return 0.0
+    diff = cv2.absdiff(curr_gray, prev_gray)
+    val = float(np.mean(diff) / dt)
+    return val if math.isfinite(val) else 0.0
+
+
+def logit(p: float) -> float:
+    """Compute ``log(p / (1 - p))`` safely clipped to ``[1e-4, 1 - 1e-4]``."""
+    pc = max(1e-4, min(1.0 - 1e-4, float(p)))
+    return math.log(pc / (1.0 - pc))
+
+
+def calibrate_bias(
+    bias: float,
+    operating_threshold: float,
+    target_threshold: float = 0.6,
+) -> tuple[float, float]:
+    """Shift ``bias`` by ``logit(target_threshold) - logit(operating_threshold)``.
+
+    After shifting, ``sigmoid(new_bias + w·z) >= target_threshold`` is equivalent to
+    ``sigmoid(bias + w·z) >= operating_threshold``.
+    """
+    shift = logit(target_threshold) - logit(operating_threshold)
+    return float(bias) + shift, float(shift)
+
 
 def load_crowd_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     """Load the ``crowd`` configuration section from a YAML file."""
@@ -221,12 +261,40 @@ def compute_crowd_score(
     divergence: float,
     direction_entropy: float,
     config: Mapping[str, Any],
+    motion_energy: float = 0.0,
+    motion_energy_rise: float = 0.0,
 ) -> tuple[float, dict[str, float]]:
     """Compute logistic crowd threat score in ``[0, 1]`` and per-feature logit contributions.
 
-    Shared by ``CrowdDetector.predict`` and ``scripts/tune_crowd.py`` so tuning and inference
-    always evaluate the exact same scoring formula.
+    Uses ``config["model"]`` (learned standardised logistic regression weights) when present and
+    enabled; otherwise falls back to the provisional v1 weighted sum. Shared by ``CrowdDetector``
+    and the evaluation/tuning scripts so inference and tuning evaluate the exact same formula.
     """
+    model = config.get("model")
+    if isinstance(model, Mapping) and model.get("enabled", True) and model.get("weights"):
+        feature_map = {
+            "speed": float(speed),
+            "speed_rise": float(speed_rise),
+            "divergence": float(divergence),
+            "direction_entropy": float(direction_entropy),
+            "motion_energy": float(motion_energy),
+            "motion_energy_rise": float(motion_energy_rise),
+        }
+        names = list(model.get("feature_names", CROWD_FEATURE_NAMES))
+        means = list(model["means"])
+        stds = list(model["stds"])
+        weights = list(model["weights"])
+        bias = float(model["bias"])
+
+        logit_val = bias
+        contributions: dict[str, float] = {"bias": bias}
+        for name, mean_v, std_v, weight_v in zip(names, means, stds, weights):
+            z = (feature_map[name] - float(mean_v)) / max(float(std_v), 1e-6)
+            contrib = float(weight_v) * z
+            contributions[name] = contrib
+            logit_val += contrib
+        return _clip01(_sigmoid(logit_val)), contributions
+
     abs_speed_ref = max(1e-6, float(config["abs_speed_ref"]))
     abs_speed_term = min(max(0.0, speed) / abs_speed_ref, 1.0)
 
@@ -248,7 +316,7 @@ def compute_crowd_score(
 
 
 class CrowdDetector(Detector):
-    """Optical-flow crowd and stampede-condition detector with a per-video rolling baseline."""
+    """Optical-flow + motion-energy crowd and stampede detector with rolling baselines."""
 
     name = "crowd"
 
@@ -258,11 +326,14 @@ class CrowdDetector(Detector):
             section = config["crowd"] if "crowd" in config and isinstance(config["crowd"], Mapping) else config
             base.update(dict(section))
         self.config: dict[str, Any] = base
-        self._baseline: deque[float] = deque(maxlen=max(1, int(self.config["baseline_window"])))
+        maxlen = max(1, int(self.config["baseline_window"]))
+        self._baseline: deque[float] = deque(maxlen=maxlen)
+        self._energy_baseline: deque[float] = deque(maxlen=maxlen)
 
     def reset(self) -> None:
-        """Clear the rolling baseline speed history between videos."""
+        """Clear the rolling baseline speed and motion-energy histories between videos."""
         self._baseline.clear()
+        self._energy_baseline.clear()
 
     def _baseline_stats(self) -> tuple[float, float, bool]:
         """Return ``(baseline_mean, baseline_std, warmed_up)`` from current baseline history."""
@@ -273,9 +344,17 @@ class CrowdDetector(Detector):
         arr = np.asarray(self._baseline, dtype=np.float64)
         return float(np.mean(arr)), float(np.std(arr)), warmed_up
 
+    def _energy_baseline_stats(self) -> tuple[float, float]:
+        """Return ``(energy_baseline_mean, energy_baseline_std)`` from current history."""
+        if not self._energy_baseline:
+            return 0.0, 0.0
+        arr = np.asarray(self._energy_baseline, dtype=np.float64)
+        return float(np.mean(arr)), float(np.std(arr))
+
     def _empty_output(self, reason: str) -> DetectorOutput:
         """Build a safe zero-score, zero-confidence output with all standard meta keys."""
         baseline_mean, baseline_std, warmed_up = self._baseline_stats()
+        energy_mean, energy_std = self._energy_baseline_stats()
         return DetectorOutput(
             name=self.name,
             score=0.0,
@@ -286,11 +365,15 @@ class CrowdDetector(Detector):
                 "speed_rise": 0.0,
                 "divergence": 0.0,
                 "direction_entropy": 0.0,
+                "motion_energy": 0.0,
+                "motion_energy_rise": 0.0,
                 "moving_fraction": 0.0,
                 "valid_pairs": 0,
                 "warmed_up": warmed_up,
                 "baseline_mean": baseline_mean,
                 "baseline_std": baseline_std,
+                "energy_baseline_mean": energy_mean,
+                "energy_baseline_std": energy_std,
                 "contributions": {
                     "bias": 0.0,
                     "speed_rise": 0.0,
@@ -327,6 +410,7 @@ class CrowdDetector(Detector):
         pair_divs: list[float] = []
         pair_ents: list[float] = []
         pair_fracs: list[float] = []
+        pair_energies: list[float] = []
 
         for idx in range(expected_pairs):
             frame_prev = segment.frames[idx]
@@ -360,11 +444,13 @@ class CrowdDetector(Detector):
 
             div = flow_divergence(flow, moving_mask, dt=dt, blur_ksize=blur_ksize, scale=div_scale)
             ent = flow_direction_entropy(flow, speed_map, moving_mask, bins=entropy_bins)
+            energy = motion_energy_stat(gray_prev, gray_curr, dt=dt)
 
             pair_speeds.append(speed)
             pair_divs.append(div)
             pair_ents.append(ent)
             pair_fracs.append(moving_frac)
+            pair_energies.append(energy)
 
         valid_pairs = len(pair_speeds)
         if valid_pairs < 1:
@@ -374,15 +460,26 @@ class CrowdDetector(Detector):
         divergence = float(np.mean(pair_divs))
         direction_entropy = float(np.mean(pair_ents))
         moving_fraction = float(np.mean(pair_fracs))
+        motion_energy = float(np.mean(pair_energies))
 
         baseline_mean, baseline_std, warmed_up = self._baseline_stats()
+        energy_mean, energy_std = self._energy_baseline_stats()
+        rise_clip = float(self.config["speed_rise_clip"])
         speed_rise = compute_speed_rise(
             speed=speed,
             baseline_mean=baseline_mean,
             baseline_std=baseline_std,
             has_baseline=bool(self._baseline),
             std_floor=float(self.config["baseline_min_std"]),
-            rise_clip=float(self.config["speed_rise_clip"]),
+            rise_clip=rise_clip,
+        )
+        motion_energy_rise = compute_speed_rise(
+            speed=motion_energy,
+            baseline_mean=energy_mean,
+            baseline_std=energy_std,
+            has_baseline=bool(self._energy_baseline),
+            std_floor=float(self.config.get("energy_baseline_min_std", 1.0)),
+            rise_clip=rise_clip,
         )
         score, contributions = compute_crowd_score(
             speed=speed,
@@ -390,6 +487,8 @@ class CrowdDetector(Detector):
             divergence=divergence,
             direction_entropy=direction_entropy,
             config=self.config,
+            motion_energy=motion_energy,
+            motion_energy_rise=motion_energy_rise,
         )
 
         cov_min = float(self.config["confidence_min_coverage"])
@@ -401,6 +500,7 @@ class CrowdDetector(Detector):
 
         if score < float(self.config["baseline_update_max_score"]):
             self._baseline.append(speed)
+            self._energy_baseline.append(motion_energy)
 
         return DetectorOutput(
             name=self.name,
@@ -411,11 +511,15 @@ class CrowdDetector(Detector):
                 "speed_rise": speed_rise,
                 "divergence": divergence,
                 "direction_entropy": direction_entropy,
+                "motion_energy": motion_energy,
+                "motion_energy_rise": motion_energy_rise,
                 "moving_fraction": moving_fraction,
                 "valid_pairs": valid_pairs,
                 "warmed_up": warmed_up,
                 "baseline_mean": baseline_mean,
                 "baseline_std": baseline_std,
+                "energy_baseline_mean": energy_mean,
+                "energy_baseline_std": energy_std,
                 "contributions": contributions,
             },
         )

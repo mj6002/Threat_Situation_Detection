@@ -111,7 +111,83 @@ Source file: `outputs/results/violent_flows_eval.json` (`TBD — run scripts/eva
 
 - **Overall Video-Level Abnormal F1**: `TBD`
 
-## 8. Limitations
+## 8. Phase 3b: Displacement Diagnosis, Learned Weights & Calibration
+
+Source files: `scripts/diagnose_flow_dt.py`, `outputs/results/crowd_v2_eval.json`, `outputs/results/crowd_v2_model.yaml`.
+
+### 8a. Native vs. 0.5 s Farneback Speed Diagnosis (`levels=3, winsize=15`)
+
+| Clip | Native Normal (px/s) | 0.5 s Normal (px/s) | Normal Ratio | Native Panic (px/s) | 0.5 s Panic (px/s) | Panic Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| `umn_s1_q01.avi` | 11.60 | 9.68 | 0.835 | 48.61 | 14.35 | 0.295 |
+| `umn_s1_q02.avi` | 12.15 | 9.84 | 0.810 | 33.33 | 15.90 | 0.477 |
+| `umn_s2_q03.avi` | 10.88 | 10.09 | 0.927 | 18.21 | 10.87 | 0.597 |
+| `umn_s2_q04.avi` | 12.07 | 11.07 | 0.917 | 30.89 | 13.04 | 0.422 |
+| `umn_s2_q05.avi` | 13.29 | 10.36 | 0.779 | 13.34 | 11.46 | 0.859 |
+| `umn_s2_q06.avi` | 10.10 | 8.80 | 0.872 | 32.44 | 11.32 | 0.349 |
+| `umn_s2_q07.avi` | 14.52 | 11.29 | 0.777 | 22.87 | 11.74 | 0.513 |
+| `umn_s2_q08.avi` | 12.16 | 11.16 | 0.918 | 16.15 | 10.55 | 0.653 |
+| `umn_s3_q09.avi` | 17.37 | 14.88 | 0.857 | 44.07 | 12.36 | 0.281 |
+| `umn_s3_q10.avi` | 17.73 | 13.72 | 0.774 | 46.65 | 11.83 | 0.254 |
+| `umn_s3_q11.avi` | 16.96 | 13.46 | 0.793 | 29.47 | 11.76 | 0.399 |
+| **Mean** | — | — | **0.842** | — | — | **0.464** |
+
+- **Finding**: `mean panic_ratio = 0.464 < 0.7` (10 of 11 clips are `< 0.7`), confirming Farneback loses over half the true running speed across 0.5 s frame intervals.
+- **Farneback grid (`levels in {3,5} x winsize in {15,21,31}`)**:
+
+| `levels` | `winsize` | Mean Normal Ratio | Mean Panic Ratio | `|1 - panic_ratio|` |
+|---:|---:|---:|---:|---:|
+| **3** | **15** | **0.842** | **0.464** | **0.536** |
+| 3 | 21 | 0.781 | 0.386 | 0.614 |
+| 3 | 31 | 0.687 | 0.306 | 0.694 |
+| 5 | 15 | 0.842 | 0.464 | 0.536 |
+| 5 | 21 | 0.781 | 0.386 | 0.614 |
+| 5 | 31 | 0.687 | 0.306 | 0.694 |
+
+Kept `levels: 3, winsize: 15` in `configs/default.yaml` (larger `winsize` dilutes sparse small pedestrians against static backgrounds) and added `motion_energy` + `motion_energy_rise` in `detectors/crowd.py`.
+
+### 8b. 6-Model LOSO Mean Test Comparison (`outputs/results/crowd_v2_eval.json`)
+
+| Model | Abn P | Abn R | Abn F1 | FA/hr | Seg Lat (with/excl `q11`, s) | Alert Lat (`PersistenceAlerter`, with/excl `q11`, s) | Alert Misses (with/excl `q11`) |
+|---|---:|---:|---:|---:|---|---|---|
+| `provisional` | 0.000 | 0.000 | 0.000 | 0.00 | miss / miss | miss / miss | 11 / 10 |
+| `grid_tuned` | 0.476 | 0.178 | 0.242 | 26.37 | 1.70 / 1.70 | miss / miss | 11 / 10 |
+| `lr_uncalibrated` | 0.140 | 0.413 | 0.133 | 2513.25 | 1.01 / 1.17 | 1.00 / 1.00 | 10 / 9 |
+| `lr_calibrated` | 0.142 | 0.383 | 0.109 | 2226.71 | 1.30 / 1.50 | miss / miss | 11 / 10 |
+| `speed_baseline` | 0.222 | 0.780 | 0.333 | 3210.24 | 0.35 / 0.38 | miss / miss | 11 / 10 |
+| `motion_energy_baseline` | 0.066 | 0.615 | 0.118 | 3631.38 | 0.16 / 0.17 | miss / miss | 11 / 10 |
+
+- **Note on baseline alert misses (`11/11`)**: Because `speed_baseline` and `motion_energy_baseline` raise false alarms (`FA/hr = 3210` and `3631`) during normal walking, they trigger `PersistenceAlerter`'s `30` s cooldown *before* the panic onset, suppressing alerts during the actual panic.
+- **Per-fold LR calibration (`lr_calibrated`, target `0.6`)**:
+  - `scene_1`: `C = 0.1`, `t = 0.585`, `shift = +0.061`, `Abn P = 0.091`, `R = 0.077`, `F1 = 0.083`, `FA/hr = 750.00`, `alert_misses = 2/2`
+  - `scene_2`: `C = 10.0`, `t = 0.815`, `shift = -1.074`, `Abn P = 0.267`, `R = 0.071`, `F1 = 0.113`, `FA/hr = 210.99`, `alert_misses = 6/6`
+  - `scene_3`: `C = 1.0`, `t = 0.561`, `shift = +0.161`, `Abn P = 0.070`, `R = 1.000`, `F1 = 0.130`, `FA/hr = 5719.15`, `alert_misses = 3/3` (including `umn_s3_q11`: `miss`, *truncated panic (about 2 s of footage)*)
+
+### 8c. Feature Ablation (`lr_calibrated` Mean Test)
+
+| Configuration | Abn P | Abn R | Abn F1 | FA/hr | Alert Misses |
+|---|---:|---:|---:|---:|---|
+| Full 6 features (`lr_calibrated`) | 0.142 | 0.383 | 0.109 | 2226.71 | 11 / 11 |
+| Drop `speed` | 0.113 | 0.239 | 0.130 | 980.98 | 9 / 11 |
+| Drop `speed_rise` | 0.097 | 0.387 | 0.108 | 2089.74 | 10 / 11 |
+| Drop `divergence` | 0.023 | 0.333 | 0.043 | 2181.38 | 11 / 11 |
+| Drop `direction_entropy` | 0.104 | 0.332 | 0.089 | 2011.88 | 10 / 11 |
+| Drop `motion_energy` | 0.096 | 0.280 | 0.114 | 2288.57 | 10 / 11 |
+| Drop `motion_energy_rise` | 0.434 | 0.438 | 0.197 | 2023.47 | 10 / 11 |
+
+`divergence` is the single most helpful cross-scene feature (dropping it reduces `Abn F1` from `0.109` to `0.043`), whereas `speed` and `motion_energy` raw scales shift sharply across lawn, indoor, and plaza scenes.
+
+### 8d. Decision Rule & Demo Pipeline Runs
+
+- **Decision Rule Check**:
+  - `lr_calibrated` mean abnormal F1 (`0.109`) >= `speed_baseline` F1 (`0.333`): **False**
+  - `lr_calibrated` FA/hr (`2226.71`) <= `321.02` (`10x` below baseline) AND recall (`0.383`) >= `0.5`: **False**
+  - **Outcome**: Per Step 8, **`configs/default.yaml` weights were left unchanged** (the calibrated LR model is saved only in `outputs/results/crowd_v2_model.yaml` for reference). `grid_tuned` (`Abn F1 = 0.242`, `FA/hr = 26.37`) achieves **122× fewer false alarms** than the speed baseline (`3210.24`).
+- **`scripts/demo_pipeline.py` (`hop = 0.5` s)**:
+  - `umn_s1_q01.avi` (onset `16.3` s): default config -> `0` alerts (`first_alert = none`, max `0.237`); LR-calibrated (`crowd_v2_model.yaml`) -> `0` alerts (`first_alert = none`, max `0.575` at `t=20.50s`).
+  - `umn_s2_q03.avi` (onset `10.4` s): default config -> `0` alerts (`first_alert = none`, max `0.220`); LR-calibrated (`crowd_v2_model.yaml`) -> **`1` alert (`first_alert = 13.50s`, `+3.10` s after onset, peak `0.781` at `t=14.00s`)**.
+
+## 9. Limitations
 
 - **UMN dataset constraints**: UMN is small and staged (11 clips across 3 scenes, fixed camera, sparse staged crowds). Results on UMN may not transfer to real, dense, unstructured public crowds, moving cameras, or outdoor lighting changes.
 - **Truncated clip (`umn_s3_q11`)**: `umn_s3_q11`: the panic is truncated by the end of the original recording (about 2 s after onset), giving only 1 abnormal segment.
