@@ -29,8 +29,8 @@ class MILTrainConfig:
     dropout: float = 0.2
     lr: float = 1e-3
     weight_decay: float = 1e-4
-    epochs: int = 25
-    batch_pairs: int = 16
+    epochs: int = 60
+    batch_pairs: int = 32
     smoothness_weight: float = 8e-5
     sparsity_weight: float = 8e-5
     seed: int = 42
