@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def ensure_bundle(
 def main() -> int:
     try:
         ensure_bundle()
-    except Exception as exc:
+    except (OSError, urllib.error.URLError, RuntimeError) as exc:
         print(f"Warning: could not fetch ucf_bundle.pt ({exc}); continuing startup.")
     return 0
 

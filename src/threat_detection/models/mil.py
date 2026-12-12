@@ -76,7 +76,7 @@ def load_bag_features(
 
 def build_mil_mlp(feature_dim: int = FEATURE_DIM, hidden_dims: tuple[int, int] = (256, 64), dropout: float = 0.2):
     """Build the MIL window scoring MLP (`(N, D) -> (N,)`) inside function scope."""
-    import torch.nn as nn
+    from torch import nn
 
     h1, h2 = hidden_dims
     return nn.Sequential(

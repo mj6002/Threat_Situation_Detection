@@ -71,7 +71,7 @@ def select_training_windows(
 
 def build_threat_mlp(feature_dim: int = FEATURE_DIM, hidden_dim: int = 128, dropout: float = 0.2):
     """Build 5-class threat classifier `(N, 512) -> (N, 5)` inside function scope."""
-    import torch.nn as nn
+    from torch import nn
 
     return nn.Sequential(
         nn.Linear(feature_dim, hidden_dim),
@@ -89,7 +89,7 @@ def train_classifier_fold(
 ) -> tuple[Any, list[float]]:
     """Fit multi-class threat classifier strictly on one CV fold's training windows."""
     import torch
-    import torch.nn as nn
+    from torch import nn
 
     cfg = config or ClassifierTrainConfig()
     torch.manual_seed(cfg.seed)

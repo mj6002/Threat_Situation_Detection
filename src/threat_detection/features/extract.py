@@ -138,7 +138,7 @@ def is_extracted(item: VideoItem) -> bool:
         n_windows = int(meta["n_windows"])
         arr = np.load(item.npy_path, mmap_mode="r")
         return arr.shape == (n_windows, FEATURE_DIM) and arr.dtype == np.float32 and n_windows > 0
-    except Exception:
+    except (OSError, ValueError, KeyError, json.JSONDecodeError):
         return False
 
 
@@ -352,7 +352,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{meta['n_windows']} windows in {meta['elapsed_seconds']:.2f}s "
                 f"({meta['seconds_per_window']:.4f} s/window)"
             )
-        except Exception as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             failures += 1
             print(f"[{idx}/{len(todo_items)}] FAILED {item.folder}/{item.video_id}: {exc}")
 

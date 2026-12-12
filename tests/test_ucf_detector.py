@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 
 from threat_detection.alerts.temporal import PersistenceAlerter
+from threat_detection.detectors.violence import ViolenceDetector
 from threat_detection.features.extract import FEATURE_DIM, l2_normalize
 from threat_detection.models.classifier import CLASS_NAMES, CLASS_TO_IDX, build_threat_mlp
-from threat_detection.detectors.violence import ViolenceDetector
 from threat_detection.models.mil import build_mil_mlp
 from threat_detection.models.ucf_detector import UCFThreatDetector, save_ucf_bundle
 from threat_detection.pipeline import ThreatPipeline

@@ -1,10 +1,9 @@
 import json
-import sys
 
 import numpy as np
 import pytest
-
 from scripts.run_ucf_demo import run_ucf_inference
+
 from threat_detection.features.extract import FEATURE_DIM, l2_normalize
 from threat_detection.models.classifier import build_threat_mlp
 from threat_detection.models.mil import build_mil_mlp
@@ -66,8 +65,6 @@ def test_run_ucf_inference_on_synthetic_video(tmp_path):
 
 
 def test_run_ucf_inference_logs_to_sqlite_store(tmp_path):
-    if sys.version_info < (3, 11):
-        return  # app.alert_store uses datetime.UTC (Python 3.11+)
     pytest.importorskip("torch")
     from app.alert_store import SQLiteAlertStore
 

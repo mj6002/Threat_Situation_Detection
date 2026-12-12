@@ -1,8 +1,8 @@
 from pathlib import Path
 
 import pytest
-
 from scripts.verify_road_accidents import append_verified_interval, load_verified_video_ids
+
 from threat_detection.data.windows import load_verified_events_csv
 
 

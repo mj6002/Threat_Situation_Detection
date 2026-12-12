@@ -1,6 +1,7 @@
 """Pose keypoints and motion features per tracked person using MediaPipe Pose."""
 from __future__ import annotations
 
+import itertools
 import math
 from typing import Any
 
@@ -39,7 +40,7 @@ def compute_track_motion_stats(
         ]
         centers_by_time[tid] = centers
         step_speeds: list[float] = []
-        for (t0, x0, y0, h0), (t1, x1, y1, h1) in zip(centers, centers[1:]):
+        for (t0, x0, y0, h0), (t1, x1, y1, h1) in itertools.pairwise(centers):
             dt = t1 - t0
             if dt > 1e-4:
                 h_ref = 0.5 * (h0 + h1)

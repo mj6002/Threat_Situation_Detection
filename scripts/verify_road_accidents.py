@@ -68,25 +68,48 @@ def _video_duration_s(video_path: Path) -> float | None:
     return round(frames / fps, 2) if fps > 0 and frames > 0 else None
 
 
+SCENARIO_FOLDERS = {
+    "abuse": ("Abuse", "abuse_verified.csv"),
+    "assault": ("Assault", "assault_verified.csv"),
+    "fighting": ("Fighting", "fighting_verified.csv"),
+    "roadaccidents": ("RoadAccidents", "road_accidents_verified.csv"),
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--videos-dir", type=Path, default=Path("data/raw/ucf_crime/RoadAccidents"))
-    parser.add_argument("--out", type=Path, default=Path("data/labels/road_accidents_verified.csv"))
-    parser.add_argument("--class-name", default="RoadAccidents")
+    parser.add_argument(
+        "--scenario",
+        default=None,
+        help="Optional scenario name (Abuse, Assault, Fighting, RoadAccidents) to set default dirs/CSV.",
+    )
+    parser.add_argument("--videos-dir", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--class-name", default=None)
+    parser.add_argument("--ucf-root", type=Path, default=Path("data/raw/ucf_crime"))
     parser.add_argument("--list-only", action="store_true", help="List pending videos without prompting.")
     args = parser.parse_args(argv)
 
-    if not args.videos_dir.exists():
-        print(f"Videos directory not found: {args.videos_dir}", file=sys.stderr)
+    scenario_key = (args.scenario or "roadaccidents").strip().lower()
+    folder_default, csv_default = SCENARIO_FOLDERS.get(
+        scenario_key,
+        (args.scenario or "RoadAccidents", f"{scenario_key}_verified.csv"),
+    )
+    videos_dir = args.videos_dir or (args.ucf_root / folder_default)
+    out_csv = args.out or (Path("data/labels") / csv_default)
+    class_name = args.class_name or folder_default
+
+    if not videos_dir.exists():
+        print(f"Videos directory not found: {videos_dir}", file=sys.stderr)
         return 1
 
-    done_ids = load_verified_video_ids(args.out)
+    done_ids = load_verified_video_ids(out_csv)
     pending = [
         p
-        for p in sorted(args.videos_dir.iterdir())
+        for p in sorted(videos_dir.iterdir())
         if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS and p.stem not in done_ids
     ]
-    print(f"Verified={len(done_ids)} | Pending={len(pending)} in {args.videos_dir}")
+    print(f"Scenario={class_name} | Verified={len(done_ids)} | Pending={len(pending)} in {videos_dir}")
     if args.list_only:
         for p in pending[:20]:
             print(f"  {p.stem}")
@@ -106,9 +129,9 @@ def main(argv: list[str] | None = None) -> int:
             if dur is not None and e_val > dur + 1.0:
                 print(f"  Rejected: end {e_val}s exceeds video duration {dur:.2f}s")
                 continue
-            append_verified_interval(args.out, vid, args.class_name, s_val, e_val)
+            append_verified_interval(out_csv, vid, class_name, s_val, e_val)
             print(f"  Saved {vid.stem}: [{s_val}, {e_val}]")
-        except Exception as exc:
+        except (ValueError, OSError) as exc:
             print(f"  Invalid entry ({exc}); skipping")
     return 0
 
