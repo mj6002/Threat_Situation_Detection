@@ -104,7 +104,7 @@ def mil_ranking_loss(
     smooth = torch.tensor(0.0, device=pos_scores.device)
     if pos_scores.numel() > 1:
         smooth = torch.mean((pos_scores[1:] - pos_scores[:-1]) ** 2)
-    sparsity = torch.mean(pos_scores)
+    sparsity = torch.mean(pos_scores) + torch.mean(neg_scores)
     return hinge + smoothness_weight * smooth + sparsity_weight * sparsity
 
 
