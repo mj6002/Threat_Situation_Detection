@@ -30,10 +30,11 @@ class ClassifierTrainConfig:
     dropout: float = 0.2
     lr: float = 1e-3
     weight_decay: float = 1e-4
-    epochs: int = 30
+    epochs: int = 45
     batch_size: int = 64
     top_k_per_threat_bag: int = 3
     top_k_per_normal_bag: int = 3
+    class_weighted: bool = True
     seed: int = 42
 
 
@@ -100,7 +101,17 @@ def train_classifier_fold(
 
     model = build_threat_mlp(cfg.feature_dim, cfg.hidden_dim, cfg.dropout).to(resolved_device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
-    criterion = nn.CrossEntropyLoss()
+    if cfg.class_weighted:
+        counts = np.bincount(np.asarray(y_train, dtype=np.int64), minlength=len(CLASS_NAMES)).astype(np.float32)
+        present = counts > 0
+        raw_w = np.zeros_like(counts)
+        raw_w[present] = len(y_train) / (float(present.sum()) * counts[present])
+        if raw_w[present].mean() > 0:
+            raw_w[present] /= raw_w[present].mean()
+        weight_t = torch.from_numpy(raw_w).to(resolved_device)
+        criterion = nn.CrossEntropyLoss(weight=weight_t)
+    else:
+        criterion = nn.CrossEntropyLoss()
 
     n_samples = len(x_train)
     losses: list[float] = []

@@ -62,6 +62,7 @@ def test_run_cv_experiment_and_holdout_gate(tmp_path):
     )
     assert summary["n_folds"] == 2
     assert summary["mean_val_roc_auc"] > 0.8
+    assert set(summary["pooled_classification"]["per_class"].keys()) == set(CLASS_NAMES)
     assert (out_dir / "cv_summary.json").exists()
     assert (out_dir / "mil_fold_0.pt").exists()
 

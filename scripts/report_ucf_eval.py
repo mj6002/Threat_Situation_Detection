@@ -38,6 +38,23 @@ def render_ucf_eval_markdown(
             f"`{f['val_false_alarms_per_hour']:.4f}` |"
         )
 
+    pooled = cv_summary.get("pooled_classification")
+    if isinstance(pooled, dict) and "per_class" in pooled:
+        lines.extend(
+            [
+                "",
+                "### Per-Class Validation Metrics (Pooled Across Folds)",
+                "",
+                "| Class | Support | Precision | Recall | F1 |",
+                "|---|---:|---:|---:|---:|",
+            ]
+        )
+        for cname, stats in pooled["per_class"].items():
+            lines.append(
+                f"| {cname} | {stats['support']} | `{stats['precision']:.4f}` | "
+                f"`{stats['recall']:.4f}` | `{stats['f1']:.4f}` |"
+            )
+
     if holdout is not None:
         lines.extend(["", "## 2. Frozen Holdout Evaluation", ""])
         if "final_test_normal" in holdout:

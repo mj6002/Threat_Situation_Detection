@@ -150,6 +150,8 @@ def run_cv_experiment(
     accs: list[float] = []
     f1s: list[float] = []
     val_fa_rates: list[float] = []
+    all_val_true: list[int] = []
+    all_val_pred: list[int] = []
 
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -189,6 +191,8 @@ def run_cv_experiment(
             probs = predict_proba(clf_model, bag[peak_idx : peak_idx + 1])[0]
             va_pred_cls.append(int(np.argmax(probs)))
 
+        all_val_true.extend(va_true_cls)
+        all_val_pred.extend(va_pred_cls)
         cls_metrics = classification_metrics(va_true_cls, va_pred_cls)
         fa_times, val_hours = _count_normal_alert_times(
             va_normal_scores, va_threshold, min_consecutive, cooldown_seconds, window_seconds
@@ -220,12 +224,14 @@ def run_cv_experiment(
             torch.save(clf_model.state_dict(), out_dir / f"clf_fold_{fold_id}.pt")
             (out_dir / f"fold_{fold_id}_meta.json").write_text(json.dumps(fold_summary, indent=2), encoding="utf-8")
 
+    pooled_cls = classification_metrics(all_val_true, all_val_pred) if all_val_true else {}
     summary = {
         "n_folds": len(fold_results),
         "mean_val_roc_auc": round(float(np.mean(aucs)), 4),
         "mean_val_accuracy": round(float(np.mean(accs)), 4),
         "mean_val_macro_f1": round(float(np.mean(f1s)), 4),
         "mean_val_false_alarms_per_hour": round(float(np.mean(val_fa_rates)), 4),
+        "pooled_classification": pooled_cls,
         "folds": fold_results,
     }
     if out_dir is not None:
@@ -291,9 +297,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path(os.environ.get("FEATURE_DIR", "/content/drive/MyDrive/threat_project/features")),
     )
     parser.add_argument("--out-dir", type=Path, default=Path("outputs/cv_run"))
-    parser.add_argument("--quantile", type=float, default=0.95)
-    parser.add_argument("--epochs-mil", type=int, default=25)
-    parser.add_argument("--epochs-clf", type=int, default=30)
+    parser.add_argument("--quantile", type=float, default=0.98)
+    parser.add_argument("--epochs-mil", type=int, default=60)
+    parser.add_argument("--batch-pairs-mil", type=int, default=32)
+    parser.add_argument("--epochs-clf", type=int, default=45)
     parser.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     args = parser.parse_args(argv)
 
@@ -301,7 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary = run_cv_experiment(
         splits=splits,
         feature_dir=args.feature_dir,
-        mil_cfg=MILTrainConfig(epochs=args.epochs_mil),
+        mil_cfg=MILTrainConfig(epochs=args.epochs_mil, batch_pairs=args.batch_pairs_mil),
         clf_cfg=ClassifierTrainConfig(epochs=args.epochs_clf),
         normal_quantile=args.quantile,
         device=args.device,
