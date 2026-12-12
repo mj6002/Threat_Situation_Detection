@@ -82,7 +82,7 @@ def extract_pose_motion(segment: Segment, min_detection_confidence: float = 0.5)
                 model_complexity=0,
                 min_detection_confidence=min_detection_confidence,
             )
-        except ImportError:
+        except (ImportError, AttributeError, RuntimeError):
             pose_ctx = None
 
         if pose_ctx is not None:
