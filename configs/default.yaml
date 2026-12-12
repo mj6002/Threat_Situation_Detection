@@ -101,4 +101,4 @@ app:
   csv_path: outputs/alerts.csv     # CSV fallback alert store path
   demo_out_dir: outputs/demo       # output directory for annotated demo videos and CSVs
   tracks_dir: data/processed/tracks        # optional exported track JSON folder
-  violence_model_path: models/violence_lr.joblib  # optional trained violence classifier path
+  violence_model_path: models/ucf_bundle.pt  # trained UCF MIL + threat classifier bundle

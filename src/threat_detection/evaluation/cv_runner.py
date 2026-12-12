@@ -183,12 +183,13 @@ def run_cv_experiment(
         va_video_scores = [float(s.max()) for s in va_win_scores]
         auc = binary_roc_auc(va_bin_labels, va_video_scores)
 
-        # Video-level threat prediction using each validation video's peak MIL window
+        # Video-level threat prediction pooling top-k MIL windows per validation video
         va_true_cls = [CLASS_TO_IDX[str(r["label"])] for r in va_recs]
         va_pred_cls: list[int] = []
         for bag, win_s in zip(va_bags, va_win_scores):
-            peak_idx = int(np.argmax(win_s))
-            probs = predict_proba(clf_model, bag[peak_idx : peak_idx + 1])[0]
+            k_eval = min(3, len(win_s))
+            top_idx = np.argsort(win_s)[-k_eval:]
+            probs = predict_proba(clf_model, bag[top_idx]).mean(axis=0)
             va_pred_cls.append(int(np.argmax(probs)))
 
         all_val_true.extend(va_true_cls)

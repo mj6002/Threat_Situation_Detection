@@ -32,8 +32,8 @@ class ClassifierTrainConfig:
     weight_decay: float = 1e-4
     epochs: int = 45
     batch_size: int = 64
-    top_k_per_threat_bag: int = 3
-    top_k_per_normal_bag: int = 3
+    top_k_per_threat_bag: int = 5
+    top_k_per_normal_bag: int = 5
     class_weighted: bool = True
     seed: int = 42
 
