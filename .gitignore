@@ -16,6 +16,8 @@ data/staged/
 !data/splits/
 !data/labels/
 outputs/
+threat_outputs/
+threat_outputs.zip
 
 # Videos, features, UCA files, model weights, and databases
 *.mp4
