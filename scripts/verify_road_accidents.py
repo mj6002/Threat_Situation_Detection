@@ -54,7 +54,10 @@ def append_verified_interval(
 
 
 def _video_duration_s(video_path: Path) -> float | None:
-    import cv2
+    try:
+        import cv2
+    except ImportError:
+        return None
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
