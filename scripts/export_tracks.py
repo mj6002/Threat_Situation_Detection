@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--conf", type=float, default=0.4)
     parser.add_argument("--backend", default="auto", choices=["auto", "ultralytics", "torchvision"])
     parser.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
+    parser.add_argument("--limit", type=int, default=None, help="Process at most N pending videos (for preflight).")
+    parser.add_argument("--out-flat", action="store_true", help="Write <stem>.json directly in --out-dir.")
     args = parser.parse_args(argv)
 
     if not args.input_path.exists():
@@ -40,13 +42,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     detector = PersonDetector(conf=args.conf, backend=args.backend, device=args.device)
+    processed = 0
     for idx, vid in enumerate(videos, 1):
-        out_json = args.out_dir / f"{vid.stem}.json"
+        out_json = (
+            args.out_dir / f"{vid.stem}.json"
+            if args.out_flat or args.input_path.is_file()
+            else args.out_dir / vid.parent.name / f"{vid.stem}.json"
+        )
         if out_json.exists():
             print(f"[{idx}/{len(videos)}] skip existing {out_json}")
             continue
+        if args.limit is not None and processed >= args.limit:
+            print(f"Reached --limit {args.limit}; stopping.")
+            break
+        out_json.parent.mkdir(parents=True, exist_ok=True)
         export_tracks_json(vid, out_json, detector, every_seconds=args.every_seconds)
+        processed += 1
         print(f"[{idx}/{len(videos)}] wrote {out_json}")
+    print(f"Done: processed={processed}, total_seen={len(videos)}")
     return 0
 
 

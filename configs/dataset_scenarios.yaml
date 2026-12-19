@@ -1,0 +1,170 @@
+# Dataset scenario taxonomy, search queries, and public benchmark catalog for v2.
+# All downloaded media MUST stay under gitignored data/raw/ and requires manual review
+# before training. Do not use bot-bypass, login cookies, or CAPTCHA workarounds.
+
+defaults:
+  min_duration_s: 5
+  max_duration_s: 180
+  max_results_per_query: 8
+  max_filesize_mb: 50
+  max_height: 720
+  raw_output_dir: data/raw/web_collected
+  manifest_path: data/manifests/web_candidates.csv
+
+# Groups:
+#   core_threat    - existing 4 UCF-Crime scenarios
+#   womens_safety  - pre-assault / targeted harassment interaction scenarios
+#   public_safety  - additional public emergency / crime scenarios
+#   hard_negative  - normal activity & confusing non-threat scenes to cut FA/hr
+scenarios:
+  # --- Core 4 (existing v1 classes) ---
+  abuse:
+    group: core_threat
+    queries:
+      - "cctv abuse surveillance incident"
+      - "public physical harassment cctv footage"
+  assault:
+    group: core_threat
+    queries:
+      - "cctv assault attack caught on camera"
+      - "unprovoked street attack surveillance footage"
+  fighting:
+    group: core_threat
+    queries:
+      - "cctv street fight caught on camera"
+      - "public brawl surveillance video"
+  road_accidents:
+    group: core_threat
+    queries:
+      - "cctv road accident intersection"
+      - "traffic collision surveillance camera"
+
+  # --- Women's safety & pre-assault interaction scenarios ---
+  stalking_following:
+    group: womens_safety
+    queries:
+      - "person following woman at night cctv"
+      - "stalking caught on surveillance camera"
+      - "woman followed walking home cctv"
+  harassment_cornering:
+    group: womens_safety
+    queries:
+      - "woman cornered street harassment cctv"
+      - "man blocking woman path surveillance camera"
+      - "group surrounding person street cctv"
+  grabbing_abduction:
+    group: womens_safety
+    queries:
+      - "attempted abduction grab caught on cctv"
+      - "arm grab pulling woman surveillance footage"
+  loitering_ambush:
+    group: womens_safety
+    queries:
+      - "suspicious loitering parking lot night cctv"
+      - "ambush near entrance surveillance camera"
+
+  # --- Additional public safety scenarios ---
+  crowd_panic_stampede:
+    group: public_safety
+    queries:
+      - "crowd panic running stampede cctv"
+      - "sudden evacuation crowd surveillance"
+  robbery_snatching:
+    group: public_safety
+    oos_v1_rule: true
+    queries:
+      - "chain snatching purse snatching cctv"
+      - "street mugging robbery surveillance camera"
+  fall_medical_emergency:
+    group: public_safety
+    queries:
+      - "person collapse fainting cctv public"
+      - "slip and fall surveillance camera"
+  fire_explosion_hazard:
+    group: public_safety
+    queries:
+      - "fire smoke outbreak cctv surveillance"
+      - "building explosion caught on security camera"
+  vandalism_weapon_threat:
+    group: public_safety
+    queries:
+      - "vandalism public property cctv footage"
+      - "armed threat security camera footage"
+
+  # --- Hard negatives (vital for keeping False Alarms / Hour low) ---
+  normal_public_cctv:
+    group: hard_negative
+    queries:
+      - "normal pedestrian street walking cctv daytime"
+      - "night street walking cctv calm normal"
+      - "busy market crowd walking normally cctv"
+      - "metro station platform normal commuters cctv"
+      - "friends walking together laughing street cctv"
+
+# External UCF-Crime folder policy mapping (used by --index-local).
+ucf_folder_policy:
+  core_v1_threat:
+    - Abuse
+    - Assault
+    - Fighting
+    - RoadAccidents
+  core_v1_normal:
+    - Training_Normal_Videos_Anomaly
+    - z_Normal_Videos_event
+  frozen_holdout_normal:
+    - Testing_Normal_Videos_Anomaly
+  oos_stress_test:
+    - Arrest
+    - Burglary
+    - Robbery
+    - Shooting
+  additional_v2_candidates:
+    - Arson
+    - Explosion
+    - Shoplifting
+    - Stealing
+    - Vandalism
+
+# Public academic benchmark datasets (manual license review required before download).
+public_datasets:
+  - name: RWF-2000
+    scenarios: [fighting, assault, normal_public_cctv]
+    target_dir: data/raw/rwf_2000
+    source: "https://github.com/mchengny/RWF2000-Video-Database-for-Violence-Detection"
+    notes: "2,000 real-world CCTV clips (1,000 fight / 1,000 non-fight). Check academic license."
+  - name: RLVS
+    scenarios: [fighting, assault, normal_public_cctv]
+    target_dir: data/raw/rlvs
+    source: "Kaggle: mohamedmustafa/real-life-violence-situations-dataset"
+    kaggle_cmd: "kaggle datasets download -d mohamedmustafa/real-life-violence-situations-dataset -p data/raw/rlvs --unzip"
+    notes: "2,000 videos (1,000 Violence / 1,000 NonViolence). Accept Kaggle terms first."
+  - name: XD-Violence
+    scenarios: [fighting, abuse, road_accidents, fire_explosion_hazard, crowd_panic_stampede, normal_public_cctv]
+    target_dir: data/raw/xd_violence
+    source: "https://roc-ng.github.io/XD-Violence/"
+    notes: "Large multi-scene violence dataset (4,754 videos) with RGB + audio features."
+  - name: HockeyFight
+    scenarios: [fighting, normal_public_cctv]
+    target_dir: data/raw/hockey_fight
+    source: "http://visilab.etsii.uclm.es/personas/oscar/FightDetection/"
+    notes: "1,000 short fight/non-fight clips (domain differs from CCTV; use cautiously)."
+  - name: UMN
+    scenarios: [crowd_panic_stampede, normal_public_cctv]
+    target_dir: data/raw/umn
+    source: "http://mha.cs.umn.edu/proj_events.shtml"
+    notes: "11 staged crowd-escape clips across 3 scenes (already evaluated in crowd_eval.md)."
+  - name: ViolentFlows
+    scenarios: [crowd_panic_stampede, fighting, normal_public_cctv]
+    target_dir: data/raw/violent_flows
+    source: "https://talhassner.github.io/home/projects/violentflows/index.html"
+    notes: "Crowd violence clips (low resolution; useful for motion generalization)."
+  - name: ShanghaiTech
+    scenarios: [crowd_panic_stampede, normal_public_cctv]
+    target_dir: data/raw/shanghaitech
+    source: "https://svip-lab.github.io/dataset/campus_anomaly.html"
+    notes: "Campus surveillance anomaly & crowd dataset with frame-level test annotations."
+  - name: Staged_Womens_Safety
+    scenarios: [stalking_following, harassment_cornering, grabbing_abduction, loitering_ambush, normal_public_cctv]
+    target_dir: data/staged
+    source: "Self-recorded consented clips (never upload publicly or commit)"
+    notes: "Highest-value source for low-motion stalking, path blocking, and cornering interactions."
